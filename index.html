@@ -11,12 +11,23 @@
     const surveyStartup = (() => {
       const language = "kor"; // "eng" or "kor"; shared by the entire survey.
       document.documentElement.lang = language === "eng" ? "en" : "ko";
+      function isDesktopBrowser() {
+        const {userAgent, userAgentData, maxTouchPoints} = navigator;
+        if (userAgentData?.mobile || /^(Android|iOS|iPadOS)$/i.test(userAgentData?.platform)) return false;
+        if (/Android|Mobi|Tablet|iPhone|iPad|iPod|Silk\/|Kindle|Smart[- ]?TV|PlayStation|Xbox|Nintendo/i.test(userAgent)) return false;
+        // iPadOS can report a Mac user agent even with an external keyboard or mouse.
+        if (/Macintosh/i.test(userAgent) && maxTouchPoints > 1) return false;
+        return /Windows NT|Macintosh|CrOS|X11|Linux (?:x86_64|i[3-6]86|aarch64)/i.test(userAgent);
+      }
+      const computerAllowed = isDesktopBrowser();
       const text = language === "eng" ? {
         loading: "The experiment is being loaded",
+        computerRequired: "Please open this link on a desktop or laptop computer to participate.",
         failure: "The experiment could not start. Please reload the page or contact ben701@kaist.ac.kr.",
         reference: "Session ID: "
       } : {
         loading: "실험이 로딩중입니다",
+        computerRequired: "데스크톱 또는 노트북에서 이 링크를 열어 실험에 참여해 주세요.",
         failure: "실험을 시작하지 못했습니다. 페이지를 새로고침하거나 ben701@kaist.ac.kr로 문의해 주세요.",
         reference: "세션 ID: "
       };
@@ -34,6 +45,10 @@
 
       function render() {
         const status = document.getElementById("survey-startup-status");
+        if (!computerAllowed) {
+          if (status) status.textContent = text.computerRequired;
+          return;
+        }
         const message = failed
           ? text.failure + (reference ? " " + text.reference + reference : "")
           : text.loading;
@@ -41,7 +56,7 @@
         else if (failed && document.body) document.body.textContent = message;
       }
       function fail(sessionId) {
-        if (started || location.protocol === "file:") return;
+        if (!computerAllowed || started || location.protocol === "file:") return;
         failed = true;
         if (typeof sessionId === "string") reference = sessionId;
         render();
@@ -52,7 +67,7 @@
       window.addEventListener("unhandledrejection", onError);
       document.addEventListener("DOMContentLoaded", render, { once: true });
       return {
-        language, stylesReady, render, fail,
+        language, computerAllowed, stylesReady, render, fail,
         get failed() { return failed; },
         stylesLoaded() { resolveStyles(); },
         complete() {
@@ -458,7 +473,9 @@
      1. INITIALIZE JSPSYCH
      ------------------------------------------------------------------ */
 
-  const jsPsych = initJsPsych({
+  let jsPsych;
+  let sessionId;
+  const jsPsychOptions = {
     // Use WebAudio for more precise audio presentation.
     use_webaudio: true,
 
@@ -481,7 +498,7 @@
       // Keep submission pending until DataPipe confirms the OSF upload.
       return finishSurveyAndSave();
     }
-  });
+  };
 
   const timeline = [];
 
@@ -514,8 +531,6 @@
     calibrationAudioFile: "audio/calibration.mp3"
   };
 
-  // Generate one identifier for this survey run.
-  const sessionId = jsPsych.randomization.randomID(16);
   let completedSessions = 0;
   let continueToSecondSession = false;
   const stimulusWorkIds = new Map();
@@ -525,14 +540,6 @@
 
   // Change this when you revise the experiment.
   const experimentVersion = "ccm_draft_08";
-
-  // Attach these fields to every trial row.
-  jsPsych.data.addProperties({
-    session_id: sessionId,
-    sessions_completed: completedSessions,
-    experiment_version: experimentVersion,
-    session_started_at: new Date().toISOString()
-  });
 
   const dataSavingConfig = {
     // This public experiment ID is not an OSF credential.
@@ -745,14 +752,6 @@
     if (typeof TextEncoder !== "function") {
       throw submissionError("SAVE_BROWSER_ENCODING");
     }
-  }
-
-  // Validate local settings before any trials. Remote setup requires a pilot.
-  try {
-    validateDataSavingConfig();
-  } catch (error) {
-    surveyStartup.fail(sessionId);
-    throw error;
   }
 
   /* ------------------------------------------------------------------
@@ -2961,10 +2960,20 @@
 
 
   async function startExperiment() {
+    if (!surveyStartup.computerAllowed) return;
     try {
       if (location.protocol === "file:") {
         throw new Error("LOCAL_WEB_SERVER_REQUIRED");
       }
+      jsPsych = initJsPsych(jsPsychOptions);
+      sessionId = jsPsych.randomization.randomID(16);
+      jsPsych.data.addProperties({
+        session_id: sessionId,
+        sessions_completed: completedSessions,
+        experiment_version: experimentVersion,
+        session_started_at: new Date().toISOString()
+      });
+      validateDataSavingConfig();
       await surveyStartup.stylesReady;
       if (surveyStartup.failed) throw new Error("SURVEY_STARTUP_FAILED");
       validateSessionConfiguration();

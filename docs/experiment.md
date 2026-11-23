@@ -8,7 +8,14 @@ experiment's audio pool or configuration.
 
 ## Local preview
 
-The page immediately displays `실험이 로딩중입니다` or
+The survey accepts desktop and laptop browsers. Phones, tablets, and
+unrecognized devices see a message asking the participant to reopen the link
+on a computer. This check runs before jsPsych initialization, session ID
+generation, and DataPipe condition assignment, including in verification mode.
+It uses browser-reported device information, so a mobile browser that fully
+identifies as a desktop can pass. The backup HTML URL redirects to the main page.
+
+On an eligible computer, the page immediately displays `실험이 로딩중입니다` or
 `The experiment is being loaded`, selected by `language` in the early
 `survey-startup-guard` script in `index.html`. This is the single language
 setting used by the rest of the application. External scripts are deferred so

@@ -47,7 +47,7 @@ test("direct-file startup explains how to open HTTP even when module imports are
   }
 });
 
-function startupHarness(language, bodyReady = true) {
+function startupHarness(language, bodyReady = true, navigator = {userAgent:"Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}) {
   const listeners = new Map();
   const status = {textContent:""};
   const state = {bodyReady, removed:false};
@@ -65,7 +65,7 @@ function startupHarness(language, bodyReady = true) {
   };
   const source = html.match(/<script id="survey-startup-guard">([\s\S]*?)<\/script>/)[1]
     .replace('const language = "kor";', `const language = "${language}";`);
-  const context = {document,window,location:{protocol:"https:"}};
+  const context = {document,window,navigator,location:{protocol:"https:"}};
   vm.runInNewContext(source + "\nglobalThis.startup = surveyStartup;",context);
   return {startup:context.startup,status,state,listeners,document};
 }
@@ -80,6 +80,56 @@ test("startup shows the exact loading text in both languages before deferred dep
   for (const script of html.matchAll(/<script\b[^>]*\bsrc="[^"]+"[^>]*>/g)) assert.match(script[0],/\bdefer\b/);
   assert(html.indexOf('id="survey-startup-guard"') < html.indexOf('src="https://unpkg.com/'));
   assert.match(html, /media="print" onload="this.media='all'; surveyStartup.stylesLoaded\(\)"/);
+});
+
+test("computer screening accepts desktop browsers including touchscreen laptops", () => {
+  for (const userAgent of [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    "Mozilla/5.0 (X11; Linux x86_64)",
+    "Mozilla/5.0 (X11; CrOS x86_64 16093.0.0)"
+  ]) {
+    const maxTouchPoints = userAgent.includes("Macintosh") ? 0 : 10;
+    assert.equal(startupHarness("eng", true, {userAgent, maxTouchPoints}).startup.computerAllowed, true, userAgent);
+  }
+});
+
+test("blocked devices get a localized message and never initialize jsPsych or request a condition", async () => {
+  const blockedDevices = [
+    {userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile Safari"},
+    {userAgent:"Mozilla/5.0 (Linux; Android 15; Pixel) Mobile Safari"},
+    {userAgent:"Mozilla/5.0 (Linux; Android 14; Tablet) Safari"},
+    {userAgent:"Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)"},
+    {userAgent:"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)", maxTouchPoints:5},
+    {userAgent:"Mozilla/5.0 (X11; Linux x86_64)", userAgentData:{mobile:false, platform:"Android"}},
+    {userAgent:"Mozilla/5.0 (X11; Linux x86_64)", userAgentData:{mobile:true}},
+    {userAgent:"Unrecognized device"}
+  ];
+  for (const device of blockedDevices) for (const language of ["kor","eng"]) {
+    const {startup, listeners, status} = startupHarness(language, true, device);
+    listeners.get("DOMContentLoaded")();
+    assert.match(status.textContent, language === "kor" ? /데스크톱 또는 노트북/ : /desktop or laptop/);
+    const message = status.textContent;
+    listeners.get("error")();
+    assert.equal(status.textContent, message);
+    const {app, state, context} = makeApp({language, startup, skip:false});
+    context.fetch = assert.fail;
+    await app.startExperiment();
+    assert.equal(state.options, undefined);
+    assert.equal(app.sessionId, undefined);
+    assert.equal(state.runs, 0);
+    assert.deepEqual(state.rows, []);
+    assert.deepEqual(state.properties, {});
+  }
+});
+
+test("backup URL redirects to the guarded survey and preserves query and fragment", async () => {
+  const backup = await readFile(new URL("../index.editor-backup.html", import.meta.url), "utf8");
+  const scripts = [...backup.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)];
+  assert.equal(scripts.length, 1);
+  const location = {search:"?study=pilot", hash:"#start", replace(url){this.target = url;}};
+  vm.runInNewContext(scripts[0][1], {location});
+  assert.equal(location.target, "index.html?study=pilot#start");
 });
 
 test("resource/module/initialization failures show a contactable startup error, including failures before body parsing", async () => {
@@ -343,7 +393,7 @@ class DataCollection {
     return headers.map(cell).join(",") + "\r\n" + this.rows.map(row => headers.map(h => cell(row[h])).join(",")).join("\r\n") + "\r\n";
   }
 }
-function makeApp({language="kor", condition=0, skip=true, upload, archive=createResultsZip,
+function makeApp({language="kor", condition=0, skip=true, upload, archive=createResultsZip, startup,
   poolSize=200, sample=(pool,count)=>pool.slice(0,count), shuffle=array=>[...array],
   loadEmotions=async language => emotionVocabularies[language], loadEmotionStyles=async () => {},
   getAudioPlayer=async () => {throw new Error("TEST_UNEXPECTED_AUDIO_REQUEST");},
@@ -373,7 +423,7 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
     loadGuidedEmotionStyles:document => {state.emotionStyleRequests++;return loadEmotionStyles(document);},
     mountGuidedEmotionInput, normalizeEmotion, emotionResponseText,
     URL:{createObjectURL(blob){state.archives.push(blob);return `blob:TEST_${state.archives.length}`;},revokeObjectURL(url){state.revokedUrls.push(url);}},
-    surveyStartup:{language,failed:false,stylesReady:Promise.resolve(),complete(){},fail(id){context.document.body.textContent="STARTUP_FAILED " + id;}},
+    surveyStartup:startup ?? {language,computerAllowed:true,failed:false,stylesReady:Promise.resolve(),complete(){},fail(id){context.document.body.textContent="STARTUP_FAILED " + id;}},
     AbortController, TextEncoder, Date, location:{protocol:"http:"}, document:{body:{}}, console,
     setTimeout:(callback, delay) => {const id=++state.nextTimer;state.timers.set(id,{callback,delay});return id;},
     clearTimeout:id => state.timers.delete(id),
@@ -393,7 +443,7 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
   let source = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
     .replace(/^  import .*;\r?\n/gm, "")
     .replace("  startExperiment();", "");
-  source += `\nglobalThis.app = {startExperiment,finishSurveyAndSave,uploadCompletedSession,experimentConfig,dataSavingConfig,buildParticipantQuestionnaires,buildConsentAndEligibility,buildIntroductionAndPractice,buildSecondSessionChoice,buildCondition1Trials,buildCondition2Trials,setCompleted:value=>{completedSessions=value;},getCompleted:()=>completedSessions,sessionId};`;
+  source += `\nglobalThis.app = {startExperiment,finishSurveyAndSave,uploadCompletedSession,experimentConfig,dataSavingConfig,buildParticipantQuestionnaires,buildConsentAndEligibility,buildIntroductionAndPractice,buildSecondSessionChoice,buildCondition1Trials,buildCondition2Trials,setCompleted:value=>{completedSessions=value;},getCompleted:()=>completedSessions,get sessionId(){return sessionId;}};`;
   vm.runInNewContext(source,context,{filename:"index.html"});
   const app = context.app;
   state.currentAudioFile = "audio/0020.mp3";
