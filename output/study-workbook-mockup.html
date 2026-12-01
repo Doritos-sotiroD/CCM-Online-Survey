@@ -1,0 +1,196 @@
+<style>
+  #study-workbook-mockup {
+    color-scheme: light dark;
+    --sheet: light-dark(#fff, #1c2220);
+    --chrome: light-dark(#f3f6f4, #252d28);
+    --ink: light-dark(#1d2e26, #e4ede7);
+    --quiet: light-dark(#4d6257, #b4c4ba);
+    --rule: light-dark(#d7e1da, #3c4a41);
+    --accent: light-dark(#136646, #86d6ae);
+    --key: light-dark(#e9f5ed, #243e30);
+    --stripe: light-dark(#f9fbf9, #202823);
+    color: var(--ink);
+    font: 14px/1.45 system-ui, sans-serif;
+  }
+  #study-workbook-mockup .workbook {
+    overflow: hidden;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--sheet);
+  }
+  #study-workbook-mockup .file-bar {
+    padding: 13px 16px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--rule);
+  }
+  #study-workbook-mockup .file-name { font-weight: 650; color: var(--accent); }
+  #study-workbook-mockup .file-note,
+  #study-workbook-mockup .sheet-note { color: var(--quiet); font-size: 12px; }
+  #study-workbook-mockup .grid { overflow-x: auto; }
+  #study-workbook-mockup table { border-collapse: collapse; width: 100%; text-align: left; }
+  #study-workbook-mockup th,
+  #study-workbook-mockup td {
+    border-bottom: 1px solid var(--rule);
+    border-right: 1px solid var(--rule);
+    padding: 8px 11px;
+    white-space: nowrap;
+  }
+  #study-workbook-mockup tr > :last-child { border-right: 0; }
+  #study-workbook-mockup thead th { font-weight: 600; background: var(--chrome); }
+  #study-workbook-mockup .letters th,
+  #study-workbook-mockup .line {
+    text-align: center;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--quiet);
+    background: var(--chrome);
+  }
+  #study-workbook-mockup .line { width: 32px; }
+  #study-workbook-mockup tbody tr:nth-child(even) td { background: var(--stripe); }
+  #study-workbook-mockup tbody td.key { background: var(--key); color: var(--accent); }
+  #study-workbook-mockup .num { text-align: right; font-variant-numeric: tabular-nums; }
+  #study-workbook-mockup .sheet-note { padding: 8px 12px; }
+  #study-workbook-mockup .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    padding-inline: 4px;
+    border-top: 1px solid var(--rule);
+    background: var(--chrome);
+  }
+  #study-workbook-mockup .tabs button {
+    appearance: none;
+    font: inherit;
+    font-weight: 550;
+    color: var(--quiet);
+    padding: 10px;
+    border: 0;
+    border-block-end: 3px solid transparent;
+    background: transparent;
+  }
+  #study-workbook-mockup .tabs button[aria-selected="true"] {
+    color: var(--accent);
+    border-block-end-color: var(--accent);
+    background: var(--sheet);
+  }
+</style>
+<div id="study-workbook-mockup">
+  <div class="workbook">
+    <div class="file-bar">
+      <div class="file-name">Study results.xlsx</div>
+      <div class="file-note">Workbook preview · Fictional data</div>
+    </div>
+    <div class="grid" role="tabpanel" id="study-workbook-preview-panel" aria-labelledby="study-workbook-preview-excerpts"></div>
+    <div class="sheet-note" aria-live="polite"></div>
+    <div class="tabs" role="tablist" aria-label="Workbook sheets">
+      <button type="button" role="tab" id="study-workbook-preview-sessions" aria-controls="study-workbook-preview-panel" aria-selected="false" data-sheet="sessions">Sessions</button>
+      <button type="button" role="tab" id="study-workbook-preview-excerpts" aria-controls="study-workbook-preview-panel" aria-selected="true" data-sheet="excerpts">Excerpts</button>
+      <button type="button" role="tab" id="study-workbook-preview-keywords" aria-controls="study-workbook-preview-panel" aria-selected="false" data-sheet="keywords">Keywords</button>
+      <button type="button" role="tab" id="study-workbook-preview-questionnaires" aria-controls="study-workbook-preview-panel" aria-selected="false" data-sheet="questionnaires">Questionnaires</button>
+    </div>
+  </div>
+</div>
+<script>
+  (() => {
+    const root = document.getElementById("study-workbook-mockup");
+    const panel = root.querySelector('[role="tabpanel"]');
+    const note = root.querySelector(".sheet-note");
+    const tabs = Array.from(root.querySelectorAll('[role="tab"]'));
+    const sheets = {
+      sessions: {
+        columns: ["Session ID", "Condition", "Age (years)", "Education", "Listening blocks", "Experiment version"],
+        keys: [0],
+        rows: [
+          ["DEMO-01", "Condition 1", 22, "Undergraduate", 1, "ccm_draft_08"],
+          ["DEMO-02", "Condition 2", 25, "Undergraduate", 1, "ccm_draft_08"],
+          ["DEMO-03", "Condition 2", 34, "Graduate", 2, "ccm_draft_08"]
+        ],
+        note: "One row per experiment session. Each new import adds its session here."
+      },
+      excerpts: {
+        columns: ["Session ID", "Trial", "Clip ID", "Work ID", "Familiarity", "Response (s)", "Pleasantness", "Stimulation", "Dominance", "Focus", "Certainty", "Predictability", "Obstruction", "Safety", "Group identity", "Person commitment"],
+        keys: [0, 2],
+        rows: [
+          ["DEMO-01", 1, "CLIP-07", "WORK-04", 3, 12.4, "", "", "", "", "", "", "", "", "", ""],
+          ["DEMO-01", 2, "CLIP-12", "WORK-09", 2, 9.1, "", "", "", "", "", "", "", "", "", ""],
+          ["DEMO-02", 1, "CLIP-07", "WORK-04", 4, 14.8, 7, 3, 5, 6, 6, 5, 2, 8, 3, 3],
+          ["DEMO-03", 1, "CLIP-07", "WORK-04", 2, 11.6, 6, 4, 5, 7, 5, 6, 3, 7, 4, 3]
+        ],
+        note: "One row per main excerpt. Condition 1 words are on the Keywords sheet. Scroll right for all ten rating columns."
+      },
+      keywords: {
+        columns: ["Session ID", "Trial", "Clip ID", "Keyword order", "Submitted keyword"],
+        keys: [0, 2],
+        rows: [
+          ["DEMO-01", 1, "CLIP-07", 1, "평온"],
+          ["DEMO-01", 1, "CLIP-07", 2, "편안함"],
+          ["DEMO-01", 2, "CLIP-12", 1, "긴장"]
+        ],
+        note: "One row per submitted keyword. Session ID and Trial tie each word to its excerpt."
+      },
+      questionnaires: {
+        columns: ["Session ID", "Questionnaire", "Item ID", "Response", "Scale"],
+        keys: [0],
+        rows: [
+          ["DEMO-01", "Gold-MSI", "AE_01", 5, "1–7"],
+          ["DEMO-01", "Gold-MSI", "AE_02", 4, "1–7"],
+          ["DEMO-01", "Big Five", "BF-DEMO-A", 4, "1–5"],
+          ["DEMO-02", "Gold-MSI", "AE_01", 3, "1–7"]
+        ],
+        note: "One row per questionnaire answer. Use Session ID to link answers to demographics and listening responses."
+      }
+    };
+
+    function cell(tag, value, className, scope) {
+      const element = document.createElement(tag);
+      element.textContent = value;
+      if (className) element.className = className;
+      if (scope) element.scope = scope;
+      return element;
+    }
+
+    function selectSheet(tab) {
+      const sheet = sheets[tab.dataset.sheet];
+      const table = document.createElement("table");
+      const header = table.createTHead();
+      const letters = header.insertRow();
+      letters.className = "letters";
+      letters.setAttribute("aria-hidden", "true");
+      letters.append(cell("th", "", "line"));
+      sheet.columns.forEach((_, index) => letters.append(cell("th", String.fromCharCode(65 + index))));
+
+      const heading = header.insertRow();
+      heading.append(cell("th", "1", "line", "col"));
+      sheet.columns.forEach(column => heading.append(cell("th", column, "", "col")));
+
+      const body = table.createTBody();
+      sheet.rows.forEach((values, index) => {
+        const row = body.insertRow();
+        row.append(cell("th", index + 2, "line", "row"));
+        values.forEach((value, columnIndex) => {
+          const className = sheet.keys.includes(columnIndex) ? "key" : typeof value === "number" ? "num" : "";
+          row.append(cell("td", value, className));
+        });
+      });
+
+      tabs.forEach(button => button.setAttribute("aria-selected", String(tab === button)));
+      panel.setAttribute("aria-labelledby", tab.id);
+      panel.replaceChildren(table);
+      panel.scrollLeft = 0;
+      note.textContent = sheet.note;
+    }
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => selectSheet(tab));
+      tab.addEventListener("keydown", event => {
+        const keys = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 };
+        if (!Object.hasOwn(keys, event.key)) return;
+        event.preventDefault();
+        const next = tabs[keys[event.key]];
+        next.focus();
+        selectSheet(next);
+      });
+    });
+    selectSheet(tabs[1]);
+  })();
+</script>

@@ -6,7 +6,10 @@ Uses the installed ffmpeg/ffprobe/ffplay executables; no Python packages needed.
 
 import argparse
 from contextlib import contextmanager
+import csv
+from fractions import Fraction
 import hashlib
+import io
 import json
 import math
 import msvcrt
@@ -23,9 +26,15 @@ import time
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SOURCE = ROOT.parent / "05. Adjusted Audio"
 DEFAULT_OUTPUT = ROOT / "audio_temp"
-CLIP_COUNT = 200
-FILE_STEP = 24
+DEFAULT_METADATA_DIR = ROOT.parent / "[EXP] IRCAM BRAHMS Crawl - Fast"
+DEFAULT_ELIGIBLE_LIST = ROOT / "data" / "metadata.csv"
+CLIP_COUNT = 500
+FILE_STEP = 9
+REJECTION_LIMIT = 5
+PROBE_TIMEOUT_SECONDS = 60
+PROGRESS_VERSION = 2
 PROGRESS_FILE = "clip_selector_progress.json"
+METADATA_FILE = "metadata.csv"
 CANDIDATE_FILE = "clip_selector_candidate.mp3"
 PART_FILE = "clip_selector_candidate.part.mp3"
 LOCK_FILE = "clip_selector.lock"
@@ -45,10 +54,10 @@ def find_tools():
     return tools
 
 
-def checked_command(command):
+def checked_command(command, *, timeout=None):
     result = subprocess.run(
         command, stdin=subprocess.DEVNULL, capture_output=True,
-        encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW,
+        encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW, timeout=timeout,
     )
     if result.returncode != 0 or result.stderr.strip():
         raise SelectorError(
@@ -58,31 +67,77 @@ def checked_command(command):
     return result.stdout
 
 
-def probe_duration(path, tools):
-    info = json.loads(checked_command([
-        tools["ffprobe"], "-v", "error", "-select_streams", "a:0",
-        "-show_entries", "stream=codec_name:format=duration", "-of", "json", str(path),
-    ]))
+def probe_timing(path, tools):
+    try:
+        info = json.loads(checked_command([
+            tools["ffprobe"], "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=codec_name:format=start_time,duration", "-of", "json", str(path),
+        ], timeout=PROBE_TIMEOUT_SECONDS))
+    except subprocess.TimeoutExpired as exc:
+        raise SelectorError(
+            f"FFprobe timed out while reading {path}.\n"
+            "If OneDrive is still downloading the file, make it available locally and try again."
+        ) from exc
     streams = info.get("streams", [])
     if not streams or streams[0].get("codec_name") != "mp3":
         raise SelectorError(f"The file does not contain MP3 audio: {path}")
     try:
         seconds = float(info["format"]["duration"])
+        start_time = float(info["format"]["start_time"])
     except (KeyError, TypeError, ValueError) as exc:
-        raise SelectorError(f"Cannot determine the audio duration: {path}") from exc
-    if not math.isfinite(seconds) or seconds <= 0:
-        raise SelectorError(f"Invalid audio duration: {path}")
-    return seconds
+        raise SelectorError(f"Cannot determine the MP3 timing: {path}") from exc
+    if not math.isfinite(seconds) or seconds <= 0 or not math.isfinite(start_time) or start_time < 0:
+        raise SelectorError(f"Invalid MP3 timing: {path}")
+    return start_time, seconds
 
 
-def select_sources(directory):
-    # Fixed, case-insensitive filename order; inspect only files in this folder.
-    ordered = sorted(
-        (p for p in directory.iterdir() if p.is_file() and p.suffix.lower() == ".mp3"),
-        key=lambda p: (p.name.casefold(), p.name),
-    )
-    # No source-count precheck: the input is guaranteed to contain enough files.
-    return [ordered[i] for i in range(FILE_STEP - 1, CLIP_COUNT * FILE_STEP, FILE_STEP)]
+def read_csv(path, required_columns):
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if not set(required_columns).issubset(reader.fieldnames or ()):
+            raise SelectorError(f"Missing required column(s) in {path}: {', '.join(required_columns)}")
+        return list(reader)
+
+
+def select_sources(directory, eligible_list, metadata_dir):
+    eligible = read_csv(eligible_list, ("source_filename", "work_id"))
+    downloads = read_csv(metadata_dir / "audio_download_results.csv", ("audio_filename", "work_id"))
+    works = read_csv(metadata_dir / "[Final] IRCAM youtube (4885).csv", ("work_id", "composer_name", "work_title"))
+
+    files = {p.name.casefold(): p for p in directory.iterdir() if p.suffix.lower() == ".mp3" and p.is_file()}
+    work_ids_by_filename = {}
+    for row in downloads:
+        if row["audio_filename"]:
+            work_ids_by_filename.setdefault(row["audio_filename"].casefold(), set()).add(row["work_id"])
+    works_by_id = {}
+    for row in works:
+        works_by_id.setdefault(row["work_id"], []).append(row)
+
+    seen_files = set()
+    seen_ids = set()
+    ordered = []
+    for row in eligible:
+        filename, work_id = row["source_filename"], row["work_id"]
+        if not filename or not work_id:
+            raise SelectorError(f"Blank filename or work ID in {eligible_list}.")
+        name_key = filename.casefold()
+        if name_key in seen_files or work_id in seen_ids:
+            raise SelectorError(f"Duplicate eligible filename or work ID: {filename} ({work_id})")
+        seen_files.add(name_key)
+        seen_ids.add(work_id)
+        if name_key not in files:
+            raise SelectorError(f"Eligible source is missing: {directory / filename}")
+        if work_ids_by_filename.get(name_key) != {work_id}:
+            raise SelectorError(f"Missing, conflicting, or ambiguous work ID for {filename}.")
+        matches = works_by_id.get(work_id, [])
+        if len(matches) != 1 or not matches[0]["composer_name"] or not matches[0]["work_title"]:
+            raise SelectorError(f"Expected one composer and title for {filename} ({work_id}).")
+        work = matches[0]
+        ordered.append((work["composer_name"].casefold(), work["work_title"].casefold(), files[name_key].name, work_id))
+
+    if len(ordered) < CLIP_COUNT * FILE_STEP:
+        raise SelectorError(f"Eligible metadata does not reach source position {CLIP_COUNT * FILE_STEP}.")
+    return [(files[name.casefold()], work_id) for _, _, name, work_id in sorted(ordered)]
 
 
 def prompt_duration():
@@ -136,27 +191,35 @@ def check_source(directory, source):
     return path
 
 
-def create_state(source_directory, seconds, tools):
+def require_duration(source, seconds, tools):
+    _, duration = probe_timing(source, tools)
+    if duration < seconds:
+        raise SelectorError(
+            f"Requested {seconds:g}s, but '{source.name}' is only {duration:g}s.\n"
+            "A shorter clip length is required. No sources were skipped."
+        )
+    return duration
+
+
+def create_state(source_directory, seconds, tools, eligible_list, metadata_dir):
     sources = []
-    print("Checking durations of the 200 selected sources...", flush=True)
-    for number, path in enumerate(select_sources(source_directory), 1):
+    ordered = select_sources(source_directory, eligible_list, metadata_dir)
+    print(f"Checking durations of the {CLIP_COUNT} regular sources...", flush=True)
+    for ordinal, (path, work_id) in enumerate(ordered, 1):
         stat = path.stat()
-        duration = probe_duration(path, tools)
-        if duration < seconds:
-            raise SelectorError(
-                f"Requested {seconds:g}s, but '{path.name}' is only {duration:g}s.\n"
-                "Restart and choose a shorter clip length. No sources were skipped."
-            )
+        duration = None
+        if ordinal % FILE_STEP == 0 and ordinal <= CLIP_COUNT * FILE_STEP:
+            duration = require_duration(path, seconds, tools)
+            if ordinal // FILE_STEP % 50 == 0:
+                print(f"  {ordinal // FILE_STEP}/{CLIP_COUNT} checked", flush=True)
         sources.append({
             "filename": path.name, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
-            "duration_seconds": duration,
+            "work_id": work_id, "duration_seconds": duration,
         })
-        if number % 20 == 0:
-            print(f"  {number}/200 checked", flush=True)
     return {
-        "version": 1, "source_directory": str(source_directory),
+        "version": PROGRESS_VERSION, "source_directory": str(source_directory),
         "clip_seconds": seconds, "sources": sources, "accepted": [],
-        "candidate": None, "keep_pending": False,
+        "candidate": None, "keep_pending": False, "replacement_offset": 0, "rejections": 0,
     }
 
 
@@ -170,46 +233,75 @@ def validate_state(state, source_directory):
         if not condition:
             raise SelectorError("Invalid selector progress record; no clips were changed.")
 
-    require(isinstance(state, dict) and state.get("version") == 1)
+    if isinstance(state, dict) and state.get("version") == 1:
+        raise SelectorError(
+            "This progress record belongs to the 200-clip selector. Use an empty output folder for the 500-clip run."
+        )
+    require(isinstance(state, dict) and state.get("version") == PROGRESS_VERSION)
     require(state.get("source_directory") == str(source_directory))
     seconds = state.get("clip_seconds")
     require(finite_number(seconds) and seconds > 0)
     sources = state.get("sources")
-    require(isinstance(sources, list) and len(sources) == CLIP_COUNT)
+    require(isinstance(sources, list) and len(sources) >= CLIP_COUNT * FILE_STEP)
     names = []
-    for source in sources:
+    work_ids = []
+    for ordinal, source in enumerate(sources, 1):
         require(isinstance(source, dict))
         name = source.get("filename")
         require(isinstance(name, str) and Path(name).name == name and name.lower().endswith(".mp3"))
         require(type(source.get("size")) is int and source["size"] > 0)
         require(type(source.get("mtime_ns")) is int)
-        require(finite_number(source.get("duration_seconds")) and source["duration_seconds"] >= seconds)
+        work_id = source.get("work_id")
+        require(isinstance(work_id, str) and bool(work_id))
+        duration = source.get("duration_seconds")
+        if duration is not None or (ordinal % FILE_STEP == 0 and ordinal <= CLIP_COUNT * FILE_STEP):
+            require(finite_number(duration) and duration >= seconds)
         names.append(name.casefold())
-    require(len(set(names)) == CLIP_COUNT)
+        work_ids.append(work_id)
+    require(len(set(names)) == len(set(work_ids)) == len(sources))
     accepted = state.get("accepted")
     require(isinstance(accepted, list) and len(accepted) <= CLIP_COUNT)
     require(type(state.get("keep_pending")) is bool)
+    offset = state.get("replacement_offset")
+    rejections = state.get("rejections")
+    require(type(offset) is int and 0 <= offset <= FILE_STEP)
+    require(type(rejections) is int and 0 <= rejections < REJECTION_LIMIT)
+    if len(accepted) == CLIP_COUNT or offset == FILE_STEP:
+        require(state.get("candidate") is None and rejections == 0)
+    if len(accepted) == CLIP_COUNT:
+        require(offset == 0)
 
-    def check_candidate(candidate, index, ready):
+    def check_candidate(candidate, source, ready):
         require(isinstance(candidate, dict))
         start = candidate.get("start_seconds")
-        require(finite_number(start) and 0 <= start <= sources[index]["duration_seconds"] - seconds)
+        duration = source["duration_seconds"]
+        require(duration is not None and finite_number(start) and 0 <= start <= duration - seconds)
         digest = candidate.get("sha256")
         if digest is None and not ready:
             require(candidate.get("actual_seconds") is None and candidate.get("byte_size") is None)
+            require(candidate.get("actual_start_seconds") is None)
         else:
             require(isinstance(digest, str) and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest))
             require(finite_number(candidate.get("actual_seconds")) and candidate["actual_seconds"] > 0)
+            actual_start = candidate.get("actual_start_seconds")
+            require(finite_number(actual_start) and 0 <= actual_start < duration)
             require(type(candidate.get("byte_size")) is int and candidate["byte_size"] > 0)
 
     for index, clip in enumerate(accepted):
-        check_candidate(clip, index, ready=True)
+        require(isinstance(clip, dict))
+        ordinal = clip.get("source_ordinal")
+        first = (index + 1) * FILE_STEP
+        require(type(ordinal) is int and first <= ordinal < first + FILE_STEP and ordinal <= len(sources))
+        source = sources[ordinal - 1]
+        check_candidate(clip, source, ready=True)
         require(clip.get("output_filename") == f"{index + 1:04d}.mp3")
-        require(clip.get("source_filename") == sources[index]["filename"])
+        require(clip.get("source_filename") == source["filename"] and clip.get("work_id") == source["work_id"])
     candidate = state.get("candidate")
     if candidate is not None:
         require(len(accepted) < CLIP_COUNT)
-        check_candidate(candidate, len(accepted), ready=state["keep_pending"])
+        ordinal = (len(accepted) + 1) * FILE_STEP + offset
+        require(ordinal <= len(sources))
+        check_candidate(candidate, sources[ordinal - 1], ready=state["keep_pending"])
     require(not state["keep_pending"] or candidate is not None)
 
 
@@ -218,6 +310,16 @@ def verify_clip(path, record):
         raise SelectorError(f"Recorded clip is missing or incomplete: {path}")
     if hashlib.sha256(path.read_bytes()).hexdigest() != record["sha256"]:
         raise SelectorError(f"Recorded clip has changed: {path}")
+
+
+def first_packet_time(framecrc):
+    time_base = None
+    for line in framecrc.splitlines():
+        if line.startswith("#tb 0: "):
+            time_base = Fraction(line.removeprefix("#tb 0: "))
+        elif line and not line.startswith("#") and time_base is not None:
+            return float(int(line.split(",")[2]) * time_base)
+    raise SelectorError("FFmpeg did not report the first copied MP3 packet timestamp.")
 
 
 class Session:
@@ -233,8 +335,21 @@ class Session:
         return len(self.state["accepted"])
 
     @property
+    def source_ordinal(self):
+        first = (self.index + 1) * FILE_STEP
+        offset = self.state["replacement_offset"]
+        ordinal = first + offset
+        if offset == FILE_STEP or ordinal > len(self.state["sources"]):
+            raise SelectorError(f"No replacement remains for the slot starting at source #{first}.")
+        return ordinal
+
+    @property
+    def source(self):
+        return self.state["sources"][self.source_ordinal - 1]
+
+    @property
     def max_start(self):
-        return self.state["sources"][self.index]["duration_seconds"] - self.state["clip_seconds"]
+        return self.source["duration_seconds"] - self.state["clip_seconds"]
 
     def save(self):
         save_progress(self.output, self.state)
@@ -251,14 +366,28 @@ class Session:
         unexpected = [p.name for p in self.output.iterdir() if p.suffix.lower() == ".mp3" and p.name not in expected]
         if unexpected:
             raise SelectorError(f"Unrecorded MP3 file(s) in the output folder: {', '.join(unexpected)}")
+        if self.index < CLIP_COUNT and (self.output / METADATA_FILE).exists():
+            raise SelectorError(f"Unexpected {METADATA_FILE} in an unfinished run's output folder.")
 
     def choose_candidate(self):
         # Persist the random point before extraction so an abort retains it.
+        source = self.source
+        if source["duration_seconds"] is None:
+            path = check_source(self.source_directory, source)
+            source["duration_seconds"] = require_duration(path, self.state["clip_seconds"], self.tools)
         start = random.SystemRandom().uniform(0, self.max_start)
         self.state["candidate"] = {
-            "start_seconds": start, "actual_seconds": None,
+            "start_seconds": start, "actual_start_seconds": None, "actual_seconds": None,
             "sha256": None, "byte_size": None,
         }
+        self.save()
+
+    def reject(self):
+        self.state["candidate"] = None
+        self.state["rejections"] += 1
+        if self.state["rejections"] == REJECTION_LIMIT:
+            self.state["replacement_offset"] += 1
+            self.state["rejections"] = 0
         self.save()
 
     def ensure_candidate(self):
@@ -268,23 +397,32 @@ class Session:
         if candidate["sha256"] is not None:
             verify_clip(self.candidate_path, candidate)
             return
-        source = check_source(self.source_directory, self.state["sources"][self.index])
+        source = check_source(self.source_directory, self.source)
         partial = self.output / PART_FILE
         # Only this tool's unfinished extraction is replaced; kept clips are untouched.
         partial.unlink(missing_ok=True)
-        checked_command([
+        seek = f"{candidate['start_seconds']:.6f}"
+        clip_options = ["-t", f"{self.state['clip_seconds']:.6f}", "-map", "0:a:0", "-c:a", "copy"]
+        # The second output reports the same copied packets on FFmpeg's seek-relative clock.
+        timestamps = checked_command([
             self.tools["ffmpeg"], "-hide_banner", "-loglevel", "error", "-xerror", "-nostdin",
-            "-ss", f"{candidate['start_seconds']:.9f}", "-i", str(source),
-            "-t", f"{self.state['clip_seconds']:.9f}", "-map", "0:a:0",
-            "-c:a", "copy", "-vn", "-sn", "-dn", "-f", "mp3", "-n", str(partial),
+            "-n", "-ss", seek, "-i", str(source),
+            *clip_options, "-f", "mp3", str(partial),
+            *clip_options, "-avoid_negative_ts", "disabled", "-f", "framecrc", "pipe:1",
         ])
-        actual_seconds = probe_duration(partial, self.tools)
+        clip_start, actual_seconds = probe_timing(partial, self.tools)
+        # Add back the input seek offset and account for the saved MP3's leading decoder delay.
+        actual_start = float(seek) + first_packet_time(timestamps) + clip_start
+        if actual_start < -0.000002 or actual_start >= self.source["duration_seconds"]:
+            raise SelectorError(f"Copied MP3 timestamp is outside the original audio: {source}")
+        actual_start = max(round(actual_start, 6), 0.0)
         with partial.open("r+b") as handle:
             os.fsync(handle.fileno())
             digest = hashlib.sha256(handle.read()).hexdigest()
         byte_size = partial.stat().st_size
         os.replace(partial, self.candidate_path)
-        candidate.update(actual_seconds=actual_seconds, sha256=digest, byte_size=byte_size)
+        candidate.update(actual_start_seconds=actual_start, actual_seconds=actual_seconds,
+                         sha256=digest, byte_size=byte_size)
         self.save()
 
     def finish_keep(self):
@@ -302,11 +440,15 @@ class Session:
         record = dict(candidate)
         record.update(
             output_filename=destination.name,
-            source_filename=self.state["sources"][self.index]["filename"],
+            source_filename=self.source["filename"],
+            source_ordinal=self.source_ordinal,
+            work_id=self.source["work_id"],
         )
         self.state["accepted"].append(record)
         self.state["candidate"] = None
         self.state["keep_pending"] = False
+        self.state["replacement_offset"] = 0
+        self.state["rejections"] = 0
         self.save()
         return destination.name
 
@@ -315,6 +457,29 @@ class Session:
         self.state["keep_pending"] = True
         self.save()
         return self.finish_keep()
+
+    def export_metadata(self):
+        if self.index != CLIP_COUNT:
+            raise SelectorError(f"Metadata requires {CLIP_COUNT} accepted clips.")
+        csv_text = io.StringIO(newline="")
+        writer = csv.writer(csv_text)
+        writer.writerow(("work_id", "stimulus_id", "clip_start_seconds", "clip_duration_seconds"))
+        for clip in self.state["accepted"]:
+            writer.writerow((clip["work_id"], Path(clip["output_filename"]).stem,
+                             f"{clip['actual_start_seconds']:.6f}", f"{clip['actual_seconds']:.6f}"))
+        data = csv_text.getvalue().encode("utf-8")
+        destination = self.output / METADATA_FILE
+        if destination.exists():
+            if destination.read_bytes() != data:
+                raise SelectorError(f"Existing metadata differs from this run: {destination}")
+            return destination
+        temporary = self.output / (METADATA_FILE + ".tmp")
+        with temporary.open("wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.rename(destination)
+        return destination
 
 
 class Player:
@@ -356,13 +521,14 @@ def review(session):
         while session.index < CLIP_COUNT:
             session.ensure_candidate()
             candidate = session.state["candidate"]
-            print(f"\nClip {session.index + 1:04d} / 0200 | source #{(session.index + 1) * FILE_STEP}")
-            print(session.state["sources"][session.index]["filename"])
+            print(f"\nClip {session.index + 1:04d} / {CLIP_COUNT:04d} | source #{session.source_ordinal}")
+            print(session.source["filename"])
             print(
-                f"Start: {candidate['start_seconds']:.3f}s | requested: {session.state['clip_seconds']:g}s"
+                f"Start: {candidate['actual_start_seconds']:.3f}s | requested length: {session.state['clip_seconds']:g}s"
                 f" | MP3 duration: {candidate['actual_seconds']:.3f}s"
             )
-            print("K = keep   R = another random point   P = replay   Q = quit/resume later", flush=True)
+            print(f"Rejections for this work: {session.state['rejections']}/{REJECTION_LIMIT}")
+            print("K = keep   R = reject   P = replay   Q = quit/resume later", flush=True)
             # Discard stale keystrokes from the previous clip/extraction.
             while msvcrt.kbhit():
                 msvcrt.getwch()
@@ -376,14 +542,17 @@ def review(session):
                 if key == "k":
                     player.stop()
                     filename = session.keep()
-                    print(f"Saved {filename} ({session.index}/200).", flush=True)
+                    print(f"Saved {filename} ({session.index}/{CLIP_COUNT}).", flush=True)
                     break
                 if key == "r":
                     if session.max_start == 0:
                         print("This source matches the clip length; its only valid start is 0s.", flush=True)
                         continue
                     player.stop()
-                    session.choose_candidate()
+                    filename = session.source["filename"]
+                    session.reject()
+                    if session.state["rejections"] == 0:
+                        print(f"Skipped {filename} after {REJECTION_LIMIT} rejections.", flush=True)
                     break
                 if key == "p":
                     player.stop()
@@ -391,8 +560,10 @@ def review(session):
                 if key == "q":
                     print("Paused. Run the same command to resume this candidate.", flush=True)
                     return
-        print("\nComplete: all 200 clips have been saved.")
-        print("For a new run, empty audio_temp (including the progress record) and run again.")
+        metadata = session.export_metadata()
+        print(f"\nComplete: all {CLIP_COUNT} clips have been saved.")
+        print(f"Metadata: {metadata}")
+        print("For a new run, empty the output folder (including the progress record) and run again.")
     finally:
         player.stop()
 
@@ -401,6 +572,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE, help="Folder containing the original MP3 files")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Clip and progress folder (default: audio_temp)")
+    parser.add_argument("--eligible-list", type=Path, default=DEFAULT_ELIGIBLE_LIST,
+                        help="CSV with source_filename and work_id columns (default: data/metadata.csv)")
+    parser.add_argument("--metadata-dir", type=Path, default=DEFAULT_METADATA_DIR,
+                        help="Folder with the IRCAM work and audio download CSVs")
     args = parser.parse_args(argv)
     try:
         if not sys.stdin.isatty():
@@ -418,11 +593,11 @@ def main(argv=None):
             if progress.exists():
                 state = json.loads(progress.read_text(encoding="utf-8"))
                 validate_state(state, source_directory)
-                print(f"Resuming: {len(state['accepted'])}/200 kept; clip length {state['clip_seconds']:g}s.")
+                print(f"Resuming: {len(state['accepted'])}/{CLIP_COUNT} kept; clip length {state['clip_seconds']:g}s.")
             else:
                 if any(p.name != LOCK_FILE for p in output.iterdir()):
                     raise SelectorError("Output folder contains files but no progress record. Use an empty folder for a new run.")
-                state = create_state(source_directory, prompt_duration(), tools)
+                state = create_state(source_directory, prompt_duration(), tools, args.eligible_list, args.metadata_dir)
                 save_progress(output, state)
             session = Session(output, state, tools)
             session.validate_files()
@@ -433,7 +608,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\nStopped. Saved progress is retained; run the same command to continue.")
         return 130
-    except (SelectorError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+    except (SelectorError, OSError, ValueError, KeyError, TypeError, csv.Error, subprocess.SubprocessError) as exc:
         print(f"\nERROR: {exc}\nStopped; completion has not been reported.", file=sys.stderr)
         return 1
 

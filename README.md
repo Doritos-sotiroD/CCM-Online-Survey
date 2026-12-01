@@ -99,11 +99,10 @@ source recordings, kept clips, or progress. See the
 python .\tools\audio_clip_selector.py
 ```
 
-The separate selector prepares 200 manually approved MP3 excerpts. Its default
-source remains `..\05. Adjusted Audio`, and its output/progress remains in the
-root `audio_temp/` folder. It does not change the experiment's audio pool or
-configuration. See [audio clip selector instructions](docs/audio-clip-selector.md)
-for playback controls, resuming, and explicit source/output paths.
+The selector prepares 500 manually approved MP3 excerpts from
+`..\05. Adjusted Audio` and saves them with a metadata CSV in `audio_temp/`.
+See [audio clip selector instructions](docs/audio-clip-selector.md) for playback
+controls, source selection and replacement, and resuming a run.
 
 ## Detailed documentation
 

@@ -29,18 +29,19 @@ const gmsiDatasets = Object.fromEntries(await Promise.all(["en", "ko"].map(async
 ])));
 const sessionId = "TEST_BIGFIVE_ONLY";
 const metadata = {
-  session_id: sessionId, experiment_version: "ccm_draft_08", condition: "condition_1",
+  session_id: sessionId, experiment_version: "ccm_draft_09", condition: "condition_1",
   sessions_completed: 0, verification_skip_sessions: true, completed_at: "2026-10-11T00:00:00.000Z"
 };
 
 test("direct-file startup explains how to open HTTP even when module imports are blocked", () => {
   const guard = html.match(/<script id="local-preview-check">([\s\S]*?)<\/script>/)[1];
-  for (const protocol of ["file:", "http:", "https:"]) {
+  for (const language of ["kor", "eng"]) for (const protocol of ["file:", "http:", "https:"]) {
     const document = {body:{innerHTML:""}};
-    vm.runInNewContext(guard, {location:{protocol},document});
+    vm.runInNewContext(guard, {location:{protocol},document,surveyStartup:{language}});
     if (protocol === "file:") {
       assert(document.body.innerHTML.includes('href="http://127.0.0.1:8765/"'));
       assert(document.body.innerHTML.includes("python -m http.server"));
+      assert.equal(/[가-힣]/.test(document.body.innerHTML),language === "kor");
     } else {
       assert.equal(document.body.innerHTML, "");
     }
@@ -566,7 +567,7 @@ function loadReplayResponse(app, state, context, condition, phase, index = 0) {
     ? "#jspsych-html-button-response-btngroup" : "#jspsych-survey-likert-next");
   const [button,error] = actions.children.slice(1);
   assert.equal(button.type,"button");
-  assert.equal(button.textContent,"다시 듣기");
+  assert.equal(button.textContent,context.surveyStartup.language === "eng" ? "Listen Again" : "다시 듣기");
   assert.equal(error.hidden,true);
   return {dom,emotion,familiarity,button,error};
 }
@@ -994,11 +995,11 @@ test("five successful files share ID; JSON retains all raw data; experiment/proc
     assert.equal(state.requests.length,5);
     assert.equal(app.finishSurveyAndSave(),pending);
     const [json,main,procedural,bigfive,gmsi] = state.requests.map(request => request.parsed);
-    assert.equal(json.filename,`CCM_ccm_draft_08_${sessionId}.json`);
-    assert.equal(main.filename,`CCM_ccm_draft_08_${sessionId}.csv`);
-    assert.equal(procedural.filename,`CCM_ccm_draft_08_${sessionId}_procedural.csv`);
-    assert.equal(bigfive.filename,`CCM_ccm_draft_08_${sessionId}_bigfive.csv`);
-    assert.equal(gmsi.filename,`CCM_ccm_draft_08_${sessionId}_gmsi.csv`);
+    assert.equal(json.filename,`CCM_ccm_draft_09_${sessionId}.json`);
+    assert.equal(main.filename,`CCM_ccm_draft_09_${sessionId}.csv`);
+    assert.equal(procedural.filename,`CCM_ccm_draft_09_${sessionId}_procedural.csv`);
+    assert.equal(bigfive.filename,`CCM_ccm_draft_09_${sessionId}_bigfive.csv`);
+    assert.equal(gmsi.filename,`CCM_ccm_draft_09_${sessionId}_gmsi.csv`);
     const envelope = JSON.parse(json.data);
     assert.deepEqual(envelope.trials, original);
     assert.equal(envelope.session_id, sessionId);
@@ -1313,7 +1314,7 @@ test("recovery ZIP contains all four CSVs and full JSON in both conditions/langu
       assert.equal(files[index].filename,state.requests[index].parsed.filename);
       assert.equal(files[index].data,state.requests[index].parsed.data);
     }
-    assert.equal(state.nodes["save-download"].download,`CCM_ccm_draft_08_${sessionId}.zip`);
+    assert.equal(state.nodes["save-download"].download,`CCM_ccm_draft_09_${sessionId}.zip`);
     assert.equal(state.nodes["save-download"].href,"blob:TEST_1");
     assert(state.nodes["save-recovery-help"].textContent.includes("ben701@kaist.ac.kr"));
     assert.deepEqual(state.rows,before);
@@ -1416,4 +1417,349 @@ test("declined consent, unfinished debrief and unavailable questionnaire never u
   assert.equal(musicFailure.state.runs,0);
   assert.equal(musicFailure.state.requests.length,0);
   assert(musicFailure.context.document.body.textContent.includes(sessionId));
+});
+
+
+function translationScreenDefinitions(state) {
+  const fields = ["preamble", "html", "stimulus", "prompt", "message", "error_message", "choices", "pages", "button_label", "button_label_previous", "button_label_next", "questions"];
+  const definitions = [{progress: state.options.message_progress_bar}];
+  function collect(trials) {
+    for (const trial of trials) {
+      const values = {task: trial.data?.task ?? null};
+      for (const field of fields) {
+        if (trial[field] !== undefined && typeof trial[field] !== "function") values[field] = trial[field];
+      }
+      if (Object.keys(values).length > 1) definitions.push(values);
+      if (Array.isArray(trial.timeline)) collect(trial.timeline);
+    }
+  }
+  collect(state.timeline);
+  return JSON.parse(JSON.stringify(definitions));
+}
+
+const originalKoreanScreenHashes = {
+  "0": "cdbfd332896ddbe7675b0a5095364e302b574cd7281b5439a2cb52c2f8452bc5",
+  "1": "b28f3c8d52e210e85dfffacb76e84cd88d2e5a30c17d1e8c08239e5a764fe65b"
+};
+
+const approvedEnglishTranslations = [
+  "The experiment is being loaded",
+  "Please open this link on a desktop or laptop computer to participate.",
+  "The experiment could not start.",
+  "Please reload the page or contact ben701@kaist.ac.kr.",
+  "Session ID:",
+  "Please enable JavaScript to start the experiment.",
+  "Progress",
+  "Music and Emotion Experiment",
+  "Hello!",
+  "Thank you for your interest in this experiment.",
+  "In this experiment, you will listen to short music clips and report the emotions you feel.",
+  "This is a pilot experiment, and its results will not be used for research.",
+  "The personal information collected in this experiment is listed below and will be used only for research purposes.",
+  "The personal information collected and used includes age, gender, education level, survey responses, and the email address and telephone number used to verify and contact participants.",
+  "Personal information is collected and used to verify eligibility for the study, examine how individual characteristics and various musical variables affect the emotions experienced while listening to music, and conduct the prize draw and distribute prizes.",
+  "By clicking [Next], you agree to the collection and use of the personal information described above and proceed with the experiment.",
+  "If you do not agree, please exit the experiment.",
+  "Next",
+  "Study Eligibility Questionnaire",
+  "1. Are you between 20 and 64 years old, inclusive?",
+  "Yes",
+  "No",
+  "2. Do hearing difficulties interfere with your daily life?",
+  "3. Do difficulties with hand movements interfere with your daily life?",
+  "4. Have you ever had, or do you currently have, a neurological or psychiatric condition?",
+  "Basic Information",
+  "Age",
+  "years old",
+  "Gender",
+  "Please select",
+  "Male",
+  "Female",
+  "Please select the highest level of education you have completed.",
+  "If you are currently studying, select the highest level you have already completed.",
+  "Highest Level of Education Completed",
+  "Less than primary school",
+  "Primary school",
+  "Middle school",
+  "High school",
+  "Associate degree",
+  "Bachelor's degree",
+  "Master's degree",
+  "Doctoral degree",
+  "Other",
+  "Prefer not to answer",
+  "Headphone Check",
+  "In this experiment, you will report the emotions you feel while listening to music. Please wear headphones or earphones to take part.",
+  "Once you have put on your headphones or earphones, click [Next] to continue.",
+  "Loading audio for volume adjustment.",
+  "Volume Adjustment",
+  "Click [Start]. When the music begins, adjust your device's volume to a comfortable level.",
+  "Start",
+  "Music is playing.",
+  "Please adjust the volume to a comfortable listening level.",
+  "When you have finished adjusting the volume, click [Confirm] to continue.",
+  "Confirm",
+  "The audio could not be loaded.",
+  "Please check your internet connection, then contact the researcher.",
+  "Experiment Instructions",
+  "In this experiment, you will listen to five-second music clips and report the emotions you feel.",
+  "You may complete up to two sessions of 30 trials each. Each session is expected to take 30–40 minutes.",
+  "There are no right or wrong answers. Please answer honestly based on how you feel.",
+  "You will begin with practice trials.",
+  "You may complete up to three practice trials. You can choose to proceed to the main experiment before completing all three.",
+  "After three practice trials, you will proceed to the main experiment.",
+  "Previous",
+  "Practice 1/3",
+  "When you are ready, click Start Practice.",
+  "Start Practice",
+  "You have completed 1 practice trial.",
+  "You can practice again with a different music clip or begin the main experiment.",
+  "You may complete 2 more practice trials.",
+  "Practice Again",
+  "Begin Main Experiment",
+  "Practice 2/3",
+  "You have completed 2 practice trials.",
+  "You may complete 1 more practice trial.",
+  "Practice 3/3",
+  "You have completed 3 practice trials.",
+  "You have completed all three practice trials.",
+  "Click Begin Main Experiment to continue.",
+  "Open the survey through a local web server.",
+  "If you open the HTML file directly, the browser cannot load the survey files.",
+  "Start a local web server in the survey folder, then open the address below.",
+  "Enter Emotion Words",
+  "Think back to the emotions you felt while listening to the music and enter the emotions, one at a time.",
+  "After typing a word, press Enter to add it. You may add as many responses as you wish.",
+  "Suggestions will appear as you type. You can also enter words that are not on the list.",
+  "To remove an added response, click the x next to the word.",
+  "Click [Listen Again] to replay the music once.",
+  "Practice Trials",
+  "Loading music files.",
+  "Please wait.",
+  "The music files could not be loaded.",
+  "Rate Your Feelings",
+  "Think back to the emotions you felt while listening to the music and rate each statement.",
+  "For each item, select a number from 1 to 9.",
+  "How to Respond",
+  "Select one response for each item.",
+  "After answering every item, click Submit Responses.",
+  "Listen Again",
+  "The excerpt could not be replayed.",
+  "Please contact the researcher.",
+  "1/30",
+  "You have finished the first session.",
+  "Would you like to do a second session?",
+  "If you choose 'No', the experiment will end after a short survey",
+  "If you choose 'Yes', you will repeat another 30 trials, and will be rewarded accordingly",
+  "Contact Information",
+  "We collect the contact details below to award coffee gift vouchers to selected pilot participants through a prize draw.",
+  "Providing contact information is optional. You may leave these fields blank if you prefer.",
+  "Telephone number (optional)",
+  "Please enter your telephone number in the format 000-0000-0000.",
+  "Email address (optional)",
+  "First 3 digits of telephone number",
+  "Middle 4 digits of telephone number",
+  "Last 4 digits of telephone number",
+  "About the Study and Completion",
+  "You have answered all the questions.",
+  "Thank you for participating.",
+  "This study collects emotions experienced while listening to music through words or rating scales and examines differences associated with response format and individual characteristics.",
+  "There are no right or wrong answers, and people may experience different emotions.",
+  "If you have any questions about the study, please use the contact details below.",
+  "Researcher: Hyeonyong Lee",
+  "Contact: ben701@kaist.ac.kr",
+  "Click the Finish button below to complete the survey.",
+  "Finish",
+  "Sending results. Do not close the tab",
+  "Submission could not be confirmed.",
+  "Please record the session ID below and contact the researcher.",
+  "Do not close or refresh this tab.",
+  "Do not submit again or close or refresh this tab.",
+  "Check your connection.",
+  "You may retry after five seconds.",
+  "Retry submission",
+  "Download results ZIP",
+  "Download the ZIP and attach it to an email to ben701@kaist.ac.kr.",
+  "Include the session ID above.",
+  "Downloading does not confirm online submission.",
+  "The results ZIP could not be prepared.",
+  "Keep this tab open and contact ben701@kaist.ac.kr with the session ID above.",
+  "Your responses have been saved.",
+  "Emotions You Felt",
+  "Emotion keyword",
+  "After typing an emotion keyword, press Enter.",
+  "To remove a keyword you have added, click the × next to it.",
+  "Entered emotion keywords",
+  "Submit Responses (ctrl + Enter)",
+  "Submit Responses (cmd + Enter)",
+  "×",
+  "Matching emotion expressions",
+  "No matching emotion expressions.",
+  "Show all 2 matching expressions",
+  "This expression has already been added.",
+  "Emotions added: 2",
+  "Remove neutral",
+  "Music Familiarity",
+  "How familiar was the music you just heard?",
+  "Not at all familiar",
+  "Very familiar",
+  "Please listen carefully to the music.",
+  "To what extent does this make you feel...",
+  "...Pleasant?",
+  "1 very unpleasant",
+  "9 very pleasant",
+  "...Stimulated?",
+  "1 more subdued",
+  "9 more stimulated",
+  "...Dominant?",
+  "1 more submissive",
+  "9 more dominant",
+  "...Focused?",
+  "1 more unfocused",
+  "9 more focused",
+  "...Certain?",
+  "1 very uncertain",
+  "9 very certain",
+  "...Predictable?",
+  "1 more unpredictable",
+  "9 more predictable",
+  "...Like you're obstructed by something?",
+  "1 very unobstructed",
+  "9 very obstructed",
+  "...Safe?",
+  "1 very unsafe",
+  "9 very safe",
+  "...Identity within a group?",
+  "1 lack of group identity",
+  "9 strong group identity",
+  "...Commitment to a person?",
+  "1 lack of commitment to a person",
+  "9 strong commitment to a person",
+  "5 neutral",
+  "Submit Responses",
+  "1 Not at all familiar",
+  "9 Very familiar"
+];
+
+
+function translationStrings(value) {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(translationStrings);
+  if (value && typeof value === "object") return Object.values(value).flatMap(translationStrings);
+  return [];
+}
+
+function visibleTranslationText(value) {
+  return value.replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/(?:p|h[1-6]|label|option|fieldset|div|legend)>/gi, " ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#(?:39|x27);/gi, "'")
+    .replace(/\s+/g, " ").trim();
+}
+
+test("Korean screen definitions match the pre-translation survey in both conditions", async () => {
+  for (const condition of [0, 1]) {
+    const {app, state} = makeApp({language:"kor", condition, skip:false});
+    await app.startExperiment();
+    const definitions = translationScreenDefinitions(state);
+    const hash = createHash("sha256").update(JSON.stringify(definitions)).digest("hex");
+    assert.equal(hash, originalKoreanScreenHashes[condition]);
+  }
+});
+
+test("English screens, runtime controls and conditional messages contain the approved translations", async () => {
+  const actual = [];
+  for (const condition of [0, 1]) {
+    const {app, state, context} = makeApp({language:"eng", condition, skip:false});
+    await app.startExperiment();
+    const definitions = translationScreenDefinitions(state);
+    assert(!/[가-힣]/.test(JSON.stringify(definitions)));
+    const strings = translationStrings(definitions);
+    actual.push(...strings);
+    for (const text of strings) {
+      actual.push(...Array.from(text.matchAll(/aria-label="([^"]+)"/g), match => match[1]));
+    }
+    if (condition === 0) {
+      for (const platform of ["Win32", "MacIntel"]) {
+        const dom = createEmotionDom();
+        state.display = dom.display;
+        context.document.createElement = dom.document.createElement;
+        context.navigator = {platform};
+        const [listening, response] = app.buildCondition1Trials({audioFiles:["audio/0020.mp3"],phase:"practice"})[1].timeline;
+        listening.on_finish({});
+        response.on_start(); response.on_load();
+        actual.push(dom.node(".jspsych-btn").textContent);
+        dom.input.value = "neutral";
+        dom.input.fire("input");
+        dom.input.fire("keydown", {key:"Enter"});
+        response.on_finish({});
+      }
+    }
+  }
+  const emotionText = emotionResponseText("eng");
+  actual.push(emotionText.list, emotionText.noMatch, emotionText.more(2), emotionText.duplicate,
+    emotionText.count(2), emotionText.remove("neutral"), "1/30");
+
+  const normalStartup = startupHarness("eng");
+  normalStartup.startup.render(); actual.push(normalStartup.status.textContent);
+  normalStartup.startup.fail(sessionId); actual.push(normalStartup.status.textContent);
+  const blockedStartup = startupHarness("eng", true, {userAgent:"Mozilla/5.0 (iPhone) Mobile Safari"});
+  blockedStartup.startup.render(); actual.push(blockedStartup.status.textContent);
+  actual.push(html.match(/<noscript>([\s\S]*?)<\/noscript>/)[1].split(" / ")[1]);
+  const guard = html.match(/<script id="local-preview-check">([\s\S]*?)<\/script>/)[1];
+  const localDocument = {body:{innerHTML:""}};
+  vm.runInNewContext(guard, {location:{protocol:"file:"},document:localDocument,surveyStartup:{language:"eng"}});
+  actual.push(localDocument.body.innerHTML);
+
+  for (const mode of ["saved", "unconfirmed", "blocked", "recoveryFailure"]) {
+    const {app, state} = makeApp({language:"eng",
+      upload: mode === "saved" ? undefined : async () => {
+        if (mode === "blocked") return {status:202,json:async () => ({queued:true})};
+        throw new TypeError("TEST_NETWORK_FAILURE");
+      },
+      archive: mode === "recoveryFailure" ? () => {throw new Error("TEST_ZIP_FAILURE");} : createResultsZip
+    });
+    await app.startExperiment();
+    finishRows(state,"eng");
+    const pending = app.finishSurveyAndSave();
+    actual.push(state.nodes["save-status"].textContent);
+    await flush();
+    if (mode === "saved") await pending;
+    for (const node of Object.values(state.nodes)) actual.push(node.textContent);
+  }
+
+  // Exercise the localized replay failure through the actual response handler.
+  const {app, state, context} = makeApp({condition:1,language:"eng",skip:false,
+    getAudioPlayer:async () => {throw new Error("TEST_REPLAY_FAILURE");}});
+  await app.startExperiment();
+  const replay = loadReplayResponse(app,state,context,1,"practice");
+  replay.button.click();
+  const [timerId,timer] = [...state.timers][0];
+  state.timers.delete(timerId); await timer.callback();
+  actual.push(replay.dom.display.children.find(node => node.className === "emotion-response-actions").children.at(-1).textContent);
+
+  const corpus = actual.map(visibleTranslationText).join(" ");
+  for (const expected of approvedEnglishTranslations) {
+    assert(corpus.includes(visibleTranslationText(expected)), `Missing approved English text: ${expected}`);
+  }
+});
+
+test("both toggle values bind translated forms to the same response fields and codes", async () => {
+  for (const condition of [0, 1]) {
+    const definitions = {};
+    for (const language of ["kor", "eng"]) {
+      const {app, state} = makeApp({language,condition,skip:false});
+      await app.startExperiment();
+      definitions[language] = translationScreenDefinitions(state);
+    }
+    const bindings = language => definitions[language].flatMap(definition =>
+      Array.from((definition.html ?? "").matchAll(/<(?:input|select|option)\b[^>]*>/g), match =>
+        match[0].replace(/\s+aria-label="[^"]*"/g, "").replace(/\s+/g, " ").trim()));
+    assert.deepEqual(bindings("eng"),bindings("kor"));
+    const questionBindings = language => definitions[language]
+      .filter(definition => definition.questions)
+      .map(definition => definition.questions.map(question => ({name:question.name,required:question.required,choices:question.labels.length})));
+    assert.deepEqual(questionBindings("eng"),questionBindings("kor"));
+  }
 });

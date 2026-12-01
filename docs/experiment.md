@@ -15,17 +15,21 @@ generation, and DataPipe condition assignment, including in verification mode.
 It uses browser-reported device information, so a mobile browser that fully
 identifies as a desktop can pass. The backup HTML URL redirects to the main page.
 
-On an eligible computer, the page immediately displays `실험이 로딩중입니다` or
-`The experiment is being loaded`, selected by `language` in the early
-`survey-startup-guard` script in `index.html`. This is the single language
-setting used by the rest of the application. External scripts are deferred so
-they cannot block the initial message. The jsPsych stylesheet loads without
-blocking that message, and the timeline waits for the stylesheet to be ready.
-Missing scripts/modules/styles, initialization errors, and startup fetch or
-configuration failures display a localized error with the researcher's email
-and the session ID when one has already been generated. The startup guard is
-removed when the first trial begins. Direct-file opening retains the local-server
-instructions below.
+On an eligible computer, the page immediately displays `실험이 로딩중입니다` or `The
+experiment is being loaded`, selected by `language` in the early
+`survey-startup-guard` script in `index.html`. This is the single language setting
+used by the rest of the application. All experiment instructions, practice screens,
+emotion-response and familiarity pages, form labels, dynamic controls, contact
+details, debrief and submission messages follow this setting. `kor` selects the
+current Korean text and `eng` selects the English wording reviewed by the study owner
+on December 1, 2026. The local-file guidance also uses the same setting, and the
+JavaScript-disabled notice contains both languages. External scripts are deferred so
+they cannot block the initial message. The jsPsych stylesheet loads without blocking
+that message, and the timeline waits for the stylesheet to be ready. Missing
+scripts/modules/styles, initialization errors, and startup fetch or configuration
+failures display a localized error with the researcher's email and the session ID
+when one has already been generated. The startup guard is removed when the first
+trial begins. Direct-file opening retains the local-server instructions below.
 
 Open the experiment through HTTP/HTTPS. Opening `index.html` directly with a
 `file://` address prevents loading the questionnaire data and stimulus metadata.
@@ -56,7 +60,7 @@ button. Numbering follows presentation order and restarts at `1/30` for session
 2, without displaying a session label. Listening screens, practice, and
 questionnaires do not show this counter. Saved data fields are unchanged.
 
-Both emotion response formats include a one-use `다시 듣기` button in practice
+Both emotion response formats include a one-use `다시 듣기` / `Listen Again` button in practice
 and main trials. It appears beside the submission button in both response
 formats. It becomes grey and disabled
 immediately after clicking and replays that trial's excerpt after 200 ms.
@@ -118,14 +122,16 @@ The personality placeholder has been replaced with the full 120-item
 Johnson IPIP-NEO questionnaire from
 [rubynor/bigfive-web](https://github.com/rubynor/bigfive-web).
 
-The shared `language` setting controls both GMSI and Big Five: `"eng"` loads
-English and `"kor"` loads Korean, including each questionnaire's instructions
-and navigation. Missing or invalid selected-language data stops startup.
-For Big Five, all question and choice wording, UUIDs, ordering,
-domain/facet mappings, and reverse keys are preserved from the pinned source.
-There are 12 pages of 10 required items, no default responses, and no results
-screen or interpretation. Scores are calculated silently; failed final uploads
-can offer the study recovery ZIP described below.
+The shared `language` setting controls both GMSI and Big Five: `"eng"` loads English
+and `"kor"` loads Korean, including each questionnaire's instructions and navigation.
+Replacement English GMSI and Big Five instruments will be integrated from the study
+owner's supplied tests in a later update. This translation update covers the
+surrounding experiment interface. Missing or invalid selected-language data stops
+startup. For Big Five, all question and choice wording, UUIDs, ordering, domain/facet
+mappings, and reverse keys are preserved from the pinned source. There are 12 pages
+of 10 required items, no default responses, and no results screen or interpretation.
+Scores are calculated silently; failed final uploads can offer the study recovery ZIP
+described below.
 
 The static modules live in `questionnaires/gmsi/`, `questionnaires/bigfive/`, and `exports/`;
 no framework, build system, backend, or new runtime dependency is required. See
@@ -166,7 +172,7 @@ generated once per page load, shared across listening sessions, and never
 replaced with a second participant identifier. The full JSON and Big Five CSV
 share one `completed_at` timestamp. The analysis CSVs omit that
 timestamp and experiment version. The minimal scorer CSV keeps only the ID and
-item columns. The internal experiment version is `ccm_draft_08`.
+item columns. The internal experiment version is `ccm_draft_09`.
 
 ### Experiment CSV columns
 
@@ -209,7 +215,7 @@ The single row has exactly `session_id`, `condition`, `sessions_completed`,
 `instruction_duration_minutes`, `practice_sessions_completed`, `phone_number`,
 `email_address`.
 
-Both conditions show the optional Korean contact-information page immediately
+Both conditions show the optional language-selected contact-information page immediately
 after the last Big Five page and before debrief, including verification runs
 that skip listening sessions. Either field or both fields may be left blank.
 The page explains that contacts are collected for the pilot coffee-gift-card

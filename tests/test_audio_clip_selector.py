@@ -2,6 +2,7 @@
 
 import contextlib
 import copy
+import csv
 import hashlib
 import io
 import json
@@ -11,7 +12,7 @@ import subprocess
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from tools import audio_clip_selector as selector
 
@@ -24,6 +25,9 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(selector.DEFAULT_OUTPUT, repository / "audio_temp")
 
     def setUp(self):
+        count = patch.object(selector, "CLIP_COUNT", 2)
+        count.start()
+        self.addCleanup(count.stop)
         self.temporary = tempfile.TemporaryDirectory(prefix="clip-selector-test-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
@@ -31,19 +35,17 @@ class SelectorTests(unittest.TestCase):
         self.output = self.root / "output"
         self.source.mkdir()
         self.output.mkdir()
-        first = self.source / "source0001.mp3"
-        first.write_bytes(b"source fixture")
-        self.sources = [first]
-        for index in range(2, 201):
+        self.sources = []
+        for index in range(1, 27):
             path = self.source / f"source{index:04d}.mp3"
             path.write_bytes(b"source fixture")
             self.sources.append(path)
         self.state = {
-            "version": 1, "source_directory": str(self.source), "clip_seconds": 5.0,
-            "sources": [dict(filename=p.name, size=p.stat().st_size,
+            "version": selector.PROGRESS_VERSION, "source_directory": str(self.source), "clip_seconds": 5.0,
+            "sources": [dict(filename=p.name, work_id=p.stem, size=p.stat().st_size,
                              mtime_ns=p.stat().st_mtime_ns, duration_seconds=20.0)
                         for p in self.sources],
-            "accepted": [], "candidate": None, "keep_pending": False,
+            "accepted": [], "candidate": None, "keep_pending": False, "rejections": 0, "replacement_offset": 0,
         }
         self.tools = {name: name for name in ("ffmpeg", "ffprobe", "ffplay")}
         self.session = selector.Session(self.output, self.state, self.tools)
@@ -52,7 +54,7 @@ class SelectorTests(unittest.TestCase):
         data = b"the exact previewed compressed audio"
         self.session.candidate_path.write_bytes(data)
         self.state["candidate"] = {
-            "start_seconds": 1.25, "actual_seconds": 5.016,
+            "start_seconds": 1.25, "actual_start_seconds": 1.26, "actual_seconds": 5.016,
             "sha256": hashlib.sha256(data).hexdigest(), "byte_size": len(data),
         }
         self.session.save()
@@ -63,24 +65,30 @@ class SelectorTests(unittest.TestCase):
         selector.validate_state(state, self.source)
         return selector.Session(self.output, state, self.tools)
 
-    def test_selects_24th_48th_through_4800th_in_filename_order(self):
-        paths = [Path(f"piece{i:05d}.mp3") for i in range(1, 4832)]
-        paths.append(Path("ignore.wav"))
-        directory = Mock()
-        directory.iterdir.return_value = reversed(paths)
-        with patch.object(Path, "is_file", return_value=True):
-            selected = selector.select_sources(directory)
-        self.assertEqual(len(selected), 200)
-        self.assertEqual(selected[0].name, "piece00024.mp3")
-        self.assertEqual(selected[1].name, "piece00048.mp3")
-        self.assertEqual(selected[-1].name, "piece04800.mp3")
+    def test_pool_uses_eligible_list_and_sorts_by_composer_then_title(self):
+        eligible = self.root / "eligible.csv"
+        downloads = self.root / "audio_download_results.csv"
+        works = self.root / "[Final] IRCAM youtube (4885).csv"
+        eligible.write_text("source_filename,work_id\nsource0001.mp3,w1\nsource0002.mp3,w2\nsource0003.mp3,w3\n")
+        downloads.write_text("audio_filename,work_id\nsource0001.mp3,w1\nsource0002.mp3,w2\n"
+                             "source0003.mp3,w3\nsource0004.mp3,w4\n")
+        works.write_text("work_id,composer_name,work_title\nw1,Bob Adams,Alpha\nw2,Alice Zane,Zeta\n"
+                         "w3,Alice Zane,Beta\nw4,Alice Zane,Alpha\n")
+        with patch.object(selector, "CLIP_COUNT", 1), patch.object(selector, "FILE_STEP", 2):
+            ordered = selector.select_sources(self.source, eligible, self.root)
+            self.assertEqual(ordered, [(self.sources[2], "w3"), (self.sources[1], "w2"), (self.sources[0], "w1")])
+            with downloads.open("a") as handle:
+                handle.write("source0001.mp3,other-work\n")
+            with self.assertRaisesRegex(selector.SelectorError, "ambiguous work ID"):
+                selector.select_sources(self.source, eligible, self.root)
 
     def test_duration_validation_does_not_skip_an_incompatible_source(self):
-        with patch.object(selector, "select_sources", return_value=self.sources), \
-                patch.object(selector, "probe_duration", side_effect=[20.0, 4.0]), \
+        ordered = [(p, p.stem) for p in self.sources]
+        with patch.object(selector, "select_sources", return_value=ordered), \
+                patch.object(selector, "probe_timing", side_effect=[(0, 20.0), (0, 4.0)]), \
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(selector.SelectorError, "No sources were skipped"):
-                selector.create_state(self.source, 5.0, self.tools)
+                selector.create_state(self.source, 5.0, self.tools, self.root / "eligible.csv", self.root)
         self.assertFalse((self.output / selector.PROGRESS_FILE).exists())
 
     def test_random_range_and_pending_point_survive_restart(self):
@@ -94,21 +102,52 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(resumed.index, 0)
 
     def test_equal_duration_has_only_zero_start(self):
-        self.state["sources"][0]["duration_seconds"] = 5.0
+        self.session.source["duration_seconds"] = 5.0
         self.session.choose_candidate()
         self.assertEqual(self.session.max_start, 0)
         self.assertEqual(self.state["candidate"]["start_seconds"], 0)
 
     def test_retry_stays_on_same_source_and_does_not_save_a_clip(self):
         self.ready_candidate()
+        self.session.reject()
         with patch.object(selector.random, "SystemRandom") as random_class:
             random_class.return_value.uniform.return_value = 8.25
             self.session.choose_candidate()
         resumed = self.reload()
         self.assertEqual(resumed.index, 0)
+        self.assertEqual(resumed.source_ordinal, 9)
+        self.assertEqual(resumed.state["rejections"], 1)
         self.assertEqual(resumed.state["candidate"]["start_seconds"], 8.25)
         self.assertIsNone(resumed.state["candidate"]["sha256"])
         self.assertFalse((self.output / "0001.mp3").exists())
+
+    def test_fifth_rejection_and_resume_use_next_work_without_shifting_regular_schedule(self):
+        session = self.session
+        self.assertEqual(session.source_ordinal, 9)
+        for _ in range(4):
+            session.choose_candidate()
+            session.reject()
+        session = self.reload()
+        self.assertEqual(session.source_ordinal, 9)
+        self.assertEqual(session.state["rejections"], 4)
+        session.choose_candidate()
+        session.reject()
+        session = self.reload()
+        self.assertEqual(session.source_ordinal, 10)
+        self.assertEqual(session.state["rejections"], 0)
+        self.assertIsNone(session.state["candidate"])
+        for _ in range(5):
+            session.choose_candidate()
+            session.reject()
+        self.session = session = self.reload()
+        self.state = session.state
+        self.assertEqual(session.source_ordinal, 11)
+        self.ready_candidate()
+        self.assertEqual(session.keep(), "0001.mp3")
+        session = self.reload()
+        self.assertEqual(session.state["accepted"][0]["work_id"], self.sources[10].stem)
+        self.assertEqual(session.source_ordinal, 18)
+        self.assertFalse((self.output / selector.METADATA_FILE).exists())
 
     def test_keep_promotes_the_exact_preview_and_records_source_mapping(self):
         data = self.ready_candidate()
@@ -119,7 +158,7 @@ class SelectorTests(unittest.TestCase):
         resumed.validate_files()
         self.assertEqual(resumed.index, 1)
         self.assertIsNone(resumed.state["candidate"])
-        self.assertEqual(resumed.state["accepted"][0]["source_filename"], self.sources[0].name)
+        self.assertEqual(resumed.state["accepted"][0]["source_filename"], self.sources[8].name)
         self.assertEqual(resumed.state["accepted"][0]["start_seconds"], 1.25)
 
     def test_failed_atomic_progress_write_preserves_previous_record(self):
@@ -213,19 +252,29 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(self.reload().index, 0)
         self.assertEqual(self.session.candidate_path.read_bytes(), data)
 
-    def test_keep_during_playback_can_save_final_0200_and_complete(self):
+    def test_keep_during_playback_saves_0500_and_exports_final_csv(self):
         data = self.ready_candidate()
         record = self.state["candidate"]
-        self.state["accepted"] = [dict(record, output_filename=f"{i + 1:04d}.mp3",
-                                       source_filename=self.sources[i].name) for i in range(199)]
-        with patch.object(selector, "Player") as player_class, \
+        source = self.state["sources"][0]
+        self.state["sources"] = [dict(source, filename=f"source{i}.mp3", work_id=f"work{i}")
+                                 for i in range(1, 4501)]
+        self.state["accepted"] = [dict(record, output_filename=f"{i:04d}.mp3", source_ordinal=9 * i,
+                                       source_filename=f"source{9 * i}.mp3", work_id=f"work{9 * i}")
+                                  for i in range(1, 500)]
+        with patch.object(selector, "CLIP_COUNT", 500), patch.object(selector, "Player") as player_class, \
                 patch.object(selector.msvcrt, "kbhit", side_effect=[False, True]), \
                 patch.object(selector.msvcrt, "getwch", return_value="k"), \
                 contextlib.redirect_stdout(io.StringIO()) as printed:
             selector.review(self.session)
-        self.assertEqual(self.reload().index, 200)
-        self.assertEqual((self.output / "0200.mp3").read_bytes(), data)
-        self.assertIn("all 200 clips have been saved", printed.getvalue())
+            self.assertEqual(self.reload().index, 500)
+        self.assertEqual((self.output / "0500.mp3").read_bytes(), data)
+        self.assertIn("all 500 clips have been saved", printed.getvalue())
+        with (self.output / selector.METADATA_FILE).open(encoding="utf-8", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(len(rows), 500)
+        self.assertEqual(rows[0]["stimulus_id"], "0001")
+        self.assertEqual(rows[-1], {"work_id": "work4500", "stimulus_id": "0500",
+                                    "clip_start_seconds": "1.260000", "clip_duration_seconds": "5.016000"})
         player_class.return_value.stop.assert_called()
 
     def test_keyboard_interrupt_during_playback_stops_player(self):
@@ -238,13 +287,31 @@ class SelectorTests(unittest.TestCase):
         player_class.return_value.stop.assert_called_once()
         self.assertEqual(self.reload().index, 0)
 
+    def test_csv_export_retries_after_publish_failure_without_repeating_keeps(self):
+        self.ready_candidate()
+        self.session.keep()
+        self.ready_candidate()
+        self.session.keep()
+        with patch.object(Path, "rename", side_effect=OSError("CSV publish failed")):
+            with self.assertRaisesRegex(OSError, "CSV publish failed"):
+                self.session.export_metadata()
+        self.assertFalse((self.output / selector.METADATA_FILE).exists())
+        resumed = self.reload()
+        resumed.validate_files()
+        self.assertEqual(resumed.index, selector.CLIP_COUNT)
+        path = resumed.export_metadata()
+        self.assertEqual(resumed.export_metadata(), path)
+        self.assertEqual(len(path.read_text().splitlines()), 3)
+
     def test_run_after_emptying_completed_output_asks_for_new_duration(self):
         data = self.ready_candidate()
         record = self.state["candidate"]
-        for i in range(200):
+        for i in range(selector.CLIP_COUNT):
             (self.output / f"{i + 1:04d}.mp3").write_bytes(data)
+            ordinal = (i + 1) * selector.FILE_STEP
             self.state["accepted"].append(dict(record, output_filename=f"{i + 1:04d}.mp3",
-                                               source_filename=self.sources[i].name))
+                                               source_ordinal=ordinal, source_filename=self.sources[ordinal - 1].name,
+                                               work_id=self.sources[ordinal - 1].stem))
         self.state["candidate"] = None
         self.session.save()
         for path in self.output.iterdir():
@@ -252,8 +319,8 @@ class SelectorTests(unittest.TestCase):
         with patch.object(selector.sys.stdin, "isatty", return_value=True), \
                 patch.object(selector, "find_tools", return_value=self.tools), \
                 patch("builtins.input", return_value="7.5") as prompt, \
-                patch.object(selector, "select_sources", return_value=self.sources), \
-                patch.object(selector, "probe_duration", return_value=20.0), \
+                patch.object(selector, "select_sources", return_value=[(p, p.stem) for p in self.sources]), \
+                patch.object(selector, "probe_timing", return_value=(0, 20.0)), \
                 patch.object(selector, "review"), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(selector.main(["--source", str(self.source), "--output", str(self.output)]), 0)
         prompt.assert_called_once()
@@ -291,27 +358,36 @@ class RealFFmpegTests(unittest.TestCase):
         output = self.root / "copied"
         output.mkdir()
         stat = self.source.stat()
+        duration = selector.probe_timing(self.source, self.tools)[1]
+        source = {"filename": self.source.name, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
+                  "work_id": "work-original", "duration_seconds": duration}
         state = {"source_directory": str(self.root), "clip_seconds": 1.0, "accepted": [],
                  "candidate": {"start_seconds": 1.234, "sha256": None, "actual_seconds": None, "byte_size": None},
-                 "sources": [{"filename": self.source.name, "size": stat.st_size,
-                              "mtime_ns": stat.st_mtime_ns, "duration_seconds": selector.probe_duration(self.source, self.tools)}],
-                 "keep_pending": False}
+                 "sources": [{}] * 8 + [source], "keep_pending": False,
+                 "rejections": 0, "replacement_offset": 0}
         session = selector.Session(output, state, self.tools)
         session.ensure_candidate()
         self.assertLess(abs(state["candidate"]["actual_seconds"] - 1.0), 0.1)
 
-        def hashes(path):
-            info = json.loads(selector.checked_command([
+        def packet_info(path):
+            return json.loads(selector.checked_command([
                 self.tools["ffprobe"], "-v", "error", "-select_streams", "a:0", "-show_packets",
-                "-show_data_hash", "sha256", "-show_entries", "packet=data_hash", "-of", "json", str(path),
+                "-show_data_hash", "sha256", "-show_entries", "packet=data_hash,pts_time:format=start_time,duration",
+                "-of", "json", str(path),
             ]))
-            return [packet["data_hash"] for packet in info["packets"]]
 
-        original_hashes = hashes(self.source)
-        copied_hashes = hashes(session.candidate_path)
+        original = packet_info(self.source)
+        copied = packet_info(session.candidate_path)
+        original_hashes = [p["data_hash"] for p in original["packets"]]
+        copied_hashes = [p["data_hash"] for p in copied["packets"]]
         self.assertTrue(copied_hashes)
-        self.assertTrue(any(original_hashes[i:i + len(copied_hashes)] == copied_hashes
-                            for i in range(len(original_hashes) - len(copied_hashes) + 1)))
+        matching = [i for i in range(len(original_hashes) - len(copied_hashes) + 1)
+                    if original_hashes[i:i + len(copied_hashes)] == copied_hashes]
+        self.assertEqual(len(matching), 1)
+        actual_start = (float(original["packets"][matching[0]]["pts_time"])
+                        - float(original["format"]["start_time"]) + float(copied["format"]["start_time"]))
+        self.assertAlmostEqual(state["candidate"]["actual_start_seconds"], actual_start, places=5)
+        self.assertEqual(state["candidate"]["actual_seconds"], float(copied["format"]["duration"]))
         before = session.candidate_path.read_bytes()
         with patch.object(selector, "checked_command", side_effect=AssertionError("must not re-extract")):
             session.ensure_candidate()
