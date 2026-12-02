@@ -2491,10 +2491,14 @@
             showTrialCounter(metadata.excerpt_number, "#jspsych-survey-likert-next");
           }
           if (task === "dimensional_rating") {
-            removeExcerptReplay = mountExcerptReplay(
-              metadata.audio_file,
-              jsPsych.getDisplayElement().querySelector("#jspsych-survey-likert-next")
-            );
+            const display = jsPsych.getDisplayElement();
+            const submitButton = display.querySelector("#jspsych-survey-likert-next");
+            removeExcerptReplay = mountExcerptReplay(metadata.audio_file, submitButton);
+            const replayActions = submitButton.parentElement;
+            // Leave submission at the bottom and place replay beneath the prompt.
+            replayActions.before(submitButton);
+            replayActions.id = "dimensional-replay-actions";
+            display.querySelector("#jspsych-survey-likert-preamble").append(replayActions);
           }
         },
 

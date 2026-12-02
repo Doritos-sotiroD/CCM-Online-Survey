@@ -61,8 +61,9 @@ button. Numbering follows presentation order. The counter appears only on
 main-session emotion and familiarity pages.
 
 Both emotion response formats include a one-use `다시 듣기` / `Listen Again` button in practice
-and main trials. It appears beside the submission button in both response
-formats. It becomes grey and disabled
+and main trials. On the affective scale page it is centered directly below the
+page prompt; on the free-response page it appears beside the submission button.
+It becomes grey and disabled
 immediately after clicking and replays that trial's excerpt after 200 ms.
 Submitting cancels a pending replay or stops playback before familiarity.
 Each new trial gets a fresh replay button; response timing continues from the

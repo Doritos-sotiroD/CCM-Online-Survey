@@ -561,11 +561,17 @@ function loadReplayResponse(app, state, context, condition, phase, index = 0) {
     dom.input.fire("input");
     dom.input.fire("keydown",{key:"Enter"});
   }
-  const actions = dom.display.children.find(node=>node.className === "emotion-response-actions");
+  const replayParent = condition === 0 ? dom.display : dom.node("#jspsych-survey-likert-preamble");
+  const actions = replayParent.children.find(node=>node.className === "emotion-response-actions");
   assert(actions);
-  assert.equal(actions.children[0].selector,condition === 0
-    ? "#jspsych-html-button-response-btngroup" : "#jspsych-survey-likert-next");
-  const [button,error] = actions.children.slice(1);
+  if (condition === 0) {
+    assert.equal(actions.children[0].selector,"#jspsych-html-button-response-btngroup");
+  } else {
+    assert.equal(actions.id,"dimensional-replay-actions");
+    assert.equal(replayParent.children.at(-1),actions);
+    assert.equal(dom.node("#jspsych-survey-likert-next").parentElement,dom.display);
+  }
+  const [button,error] = actions.children.slice(condition === 0 ? 1 : 0);
   assert.equal(button.type,"button");
   assert.equal(button.textContent,context.surveyStartup.language === "eng" ? "Listen Again" : "다시 듣기");
   assert.equal(error.hidden,true);
@@ -1697,7 +1703,7 @@ test("English screens, runtime controls and conditional messages contain the app
   replay.button.click();
   const [timerId,timer] = [...state.timers][0];
   state.timers.delete(timerId); await timer.callback();
-  actual.push(replay.dom.display.children.find(node => node.className === "emotion-response-actions").children.at(-1).textContent);
+  actual.push(replay.error.textContent);
 
   const corpus = actual.map(visibleTranslationText).join(" ");
   for (const expected of approvedEnglishTranslations) {
