@@ -1,7 +1,11 @@
-export const QUESTIONNAIRE_ID = "gold_msi_general_18";
-export const QUESTIONNAIRE_VERSION = "gold_msi_general_18_v1";
+export const QUESTIONNAIRE_ID = "gold_msi_general_emotion_23";
+export const QUESTIONNAIRE_VERSION = "gold_msi_general_emotion_23_v1";
 export const CODING_VERSION = "gold_msi_unreversed_1_to_7_v1";
-export const PAGE_SIZE = 9;
+// Shared boundaries for display, response decoding, and export validation.
+export const PAGE_RANGES = Object.freeze([
+  Object.freeze({ start: 0, end: 12 }),
+  Object.freeze({ start: 12, end: 23 })
+]);
 
 // CSV order, Korean appendix number, response scale, and reverse key.
 const ITEM_DEFINITIONS = [
@@ -9,7 +13,12 @@ const ITEM_DEFINITIONS = [
   ["AE_02", 3, "agreement", false],
   ["AE_05", 15, "agreement", false],
   ["AE_07", 24, "agreement", false],
+  ["EM_01", 2, "agreement", false],
+  ["EM_02", 9, "agreement", true],
+  ["EM_03", 16, "agreement", false],
   ["EM_04", 19, "agreement", false],
+  ["EM_05", 20, "agreement", false],
+  ["EM_06", 31, "agreement", false],
   ["MT_01", 32, "practice_years", false],
   ["MT_02", 33, "daily_practice", false],
   ["MT_03", 14, "agreement", true],
@@ -75,14 +84,14 @@ function escapeHtml(text) {
 }
 
 export function decodeGmsiPage(dataset, pageNumber, response) {
-  const pageCount = ITEM_IDS.length / PAGE_SIZE;
+  const pageCount = PAGE_RANGES.length;
   if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > pageCount ||
       !response || typeof response !== "object" || Array.isArray(response)) {
     throw new Error("GMSI_PAGE_INVALID");
   }
-  const start = (pageNumber - 1) * PAGE_SIZE;
-  const items = dataset.items.slice(start, start + PAGE_SIZE);
-  if (Object.keys(response).length !== PAGE_SIZE) throw new Error("GMSI_RESPONSE_INCOMPLETE");
+  const { start, end } = PAGE_RANGES[pageNumber - 1];
+  const items = dataset.items.slice(start, end);
+  if (Object.keys(response).length !== items.length) throw new Error("GMSI_RESPONSE_INCOMPLETE");
   return items.map((item, index) => {
     const raw = response[item.id];
     if (!Object.hasOwn(response, item.id) || !Number.isInteger(raw) || raw < 0 || raw > 6) {
@@ -114,10 +123,10 @@ export function buildGmsiTrials({ dataset, plugin, condition }) {
     instructions: "각 문항을 읽고 해당하는 응답을 선택해 주세요.",
     page: "페이지", next: "다음"
   };
-  const pageCount = ITEM_IDS.length / PAGE_SIZE;
+  const pageCount = PAGE_RANGES.length;
   let completedPages = 0;
-  return Array.from({ length: pageCount }, (_, pageIndex) => {
-    const items = dataset.items.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE);
+  return PAGE_RANGES.map(({ start, end }, pageIndex) => {
+    const items = dataset.items.slice(start, end);
     return {
       type: plugin,
       css_classes: ["gmsi-questionnaire"],

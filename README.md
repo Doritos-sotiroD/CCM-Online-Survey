@@ -3,6 +3,10 @@
 Browser-based jsPsych experiment for evaluating emotions elicited by CCM.
 Start with **[index.html](index.html)** for the website, configuration, and experiment timeline.
 
+Gold-MSI collects the General and Emotion scales as 23 unique items on pages
+of 12 and 11, in English or Korean. Its separate CSV contains `session_id` and
+23 unreversed item codes; aggregate scoring remains external.
+
 ## File structure
 
 ```text

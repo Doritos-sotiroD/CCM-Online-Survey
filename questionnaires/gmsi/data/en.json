@@ -1,6 +1,6 @@
 {
-  "questionnaire_id": "gold_msi_general_18",
-  "questionnaire_version": "gold_msi_general_18_v1",
+  "questionnaire_id": "gold_msi_general_emotion_23",
+  "questionnaire_version": "gold_msi_general_emotion_23_v1",
   "language": "en",
   "choices": {
     "agreement": [
@@ -74,10 +74,50 @@
       "negative": false
     },
     {
+      "id": "EM_01",
+      "korean_item_number": 2,
+      "text": "I sometimes choose music that can trigger shivers down my spine.",
+      "source_text": "I sometimes choose music that can trigger shivers down my spine.",
+      "scale": "agreement",
+      "negative": false
+    },
+    {
+      "id": "EM_02",
+      "korean_item_number": 9,
+      "text": "Pieces of music rarely evoke emotions for me.",
+      "source_text": "Pieces of music rarely evoke emotions for me.",
+      "scale": "agreement",
+      "negative": true
+    },
+    {
+      "id": "EM_03",
+      "korean_item_number": 16,
+      "text": "I often pick certain music to motivate or excite me.",
+      "source_text": "I often pick certain music to motivate or excite me.",
+      "scale": "agreement",
+      "negative": false
+    },
+    {
       "id": "EM_04",
       "korean_item_number": 19,
       "text": "I am able to identify what is special about a given musical piece.",
       "source_text": "I am able to identify what is special about a given musical piece.",
+      "scale": "agreement",
+      "negative": false
+    },
+    {
+      "id": "EM_05",
+      "korean_item_number": 20,
+      "text": "I am able to talk about the emotions that a piece of music evokes for me.",
+      "source_text": "I am able to talk about the emotions that a piece of music evokes for me.",
+      "scale": "agreement",
+      "negative": false
+    },
+    {
+      "id": "EM_06",
+      "korean_item_number": 31,
+      "text": "Music can evoke my memories of past people and places.",
+      "source_text": "Music can evoke my memories of past people and places.",
       "scale": "agreement",
       "negative": false
     },

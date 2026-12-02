@@ -111,9 +111,10 @@ stay excluded from both main sessions. `audio/practice.mp3` is no longer used.
 
 ## Questionnaires
 
-Musical sophistication uses the 18-item General scale of Gold-MSI, excluding
-BI_01, ST_01, and AP_01. It has two pages of nine required questions, in the
-supplied English CSV order. English wording comes from that CSV; Korean wording
+Musical sophistication uses 23 unique Gold-MSI items: the 18 General items and
+all six Emotion items, with EM_04 asked once for both scales. BI_01, ST_01, and
+AP_01 remain excluded. It has two pages of 12 and 11 required questions, in the
+supplied `GMSI_general_emotion.xlsx` order. English wording comes from that workbook; Korean wording
 comes from the corresponding Gold-MSI-K appendix items. Both use the same
 seven-choice positions and the same presentation styling as Big Five. See
 [GMSI source and coding](../questionnaires/gmsi/SOURCE.md).
@@ -124,9 +125,8 @@ Johnson IPIP-NEO questionnaire from
 
 The shared `language` setting controls both GMSI and Big Five: `"eng"` loads English
 and `"kor"` loads Korean, including each questionnaire's instructions and navigation.
-Replacement English GMSI and Big Five instruments will be integrated from the study
-owner's supplied tests in a later update. This translation update covers the
-surrounding experiment interface. Missing or invalid selected-language data stops
+Both questionnaires already include complete English and Korean datasets in their
+respective `data/en.json` and `data/ko.json` files. Missing or invalid selected-language data stops
 startup. For Big Five, all question and choice wording, UUIDs, ordering, domain/facet
 mappings, and reverse keys are preserved from the pinned source. There are 12 pages
 of 10 required items, no default responses, and no results screen or interpretation.
@@ -162,7 +162,8 @@ one snapshot before sending any request:
 - `CCM_<experiment_version>_<session_id>_bigfive.csv`: one row containing all
   Big Five raw responses and results.
 - `CCM_<experiment_version>_<session_id>_gmsi.csv`: one scorer-ready row with
-  exactly `session_id` and the 18 canonical item columns. Values are unreversed
+  exactly `session_id` and the 23 canonical item columns (24 columns total).
+  EM_04 appears once. Values are unreversed
   1–7 selected-position codes, including the three numerical-category items.
   The raw 0–6 indexes, exact item/choice wording, language/version metadata,
   and timing remain in the full JSON.
@@ -172,7 +173,11 @@ generated once per page load, shared across listening sessions, and never
 replaced with a second participant identifier. The full JSON and Big Five CSV
 share one `completed_at` timestamp. The analysis CSVs omit that
 timestamp and experiment version. The minimal scorer CSV keeps only the ID and
-item columns. The internal experiment version is `ccm_draft_09`.
+item columns. The internal experiment version is `ccm_draft_10`; the expanded
+questionnaire is `gold_msi_general_emotion_23_v1`. GMSI aggregate scoring stays
+external: General uses the original 18 items and Emotion uses EM_01–EM_06.
+Do not calculate a combined 23-item total or fill historical missing Emotion
+responses with zeros. External scorer updates are handled by the study owner.
 
 ### Experiment CSV columns
 
@@ -356,7 +361,7 @@ No quota change is needed for the additional CSV.
 Before collection, verify the intended receiving destination, approved
 visibility, working authorization, active text-data collection, and storage.
 Allow both JSON and CSV if validation is enabled. Only `session_id` is common
-to every file: the minimal GMSI CSV has only that ID and its 18 item columns.
+to every file: the minimal GMSI CSV has only that ID and its 23 item columns.
 Any required-field rule applied to all files must accept that schema.
 `trials` exists only in the JSON envelope and must not be required for CSV.
 Verify that validation also accepts the wide, single-row Big Five CSV.
@@ -384,9 +389,10 @@ CSV contents, full JSON retention, exact sending messages, delayed fifth-file
 confirmation, failure at each file position, stable retries, queued/duplicate/
 rejected/malformed responses, timeouts, and incomplete data. All network
 boundaries are intercepted; they never submit to production DataPipe.
-GMSI checks also cover exactly two pages of nine, all seven category positions,
-unreversed exports, excluded items, incomplete/mismatched data, and selected
-language loading failures.
+GMSI checks also cover pages of 12 and 11, all seven category positions,
+unchanged original 18-item wording, the five Emotion additions, unreversed
+24-column exports, excluded items, incomplete/mismatched or historical data,
+and selected language loading failures.
 Study export checks also cover 30/60 trial rows in both conditions, final keyword
 padding and Unicode/CSV escaping, renamed 1–9 dimension scores, cross-screen
 response timing, procedural durations/counts, verification runs, non-mutation,

@@ -1,12 +1,12 @@
 import {
-  QUESTIONNAIRE_ID, QUESTIONNAIRE_VERSION, CODING_VERSION, ITEM_IDS, PAGE_SIZE,
+  QUESTIONNAIRE_ID, QUESTIONNAIRE_VERSION, CODING_VERSION, ITEM_IDS, PAGE_RANGES,
   validateGmsiDataset, decodeGmsiPage, isGmsiRow
 } from "./questionnaire.js";
 
-// Scorer input: one session_id and exactly 18 unreversed, numeric 1–7 item codes.
+// Scorer input: one session_id and exactly 23 unreversed, numeric 1–7 item codes.
 export function createGmsiCsv(rows, dataset, metadata) {
   validateGmsiDataset(dataset, dataset?.language);
-  const pageCount = ITEM_IDS.length / PAGE_SIZE;
+  const pageCount = PAGE_RANGES.length;
   const pages = rows.filter(isGmsiRow);
   if (pages.length !== pageCount) throw new Error("GMSI_EXPORT_INCOMPLETE");
   if (typeof metadata.session_id !== "string" || !/^[A-Za-z0-9_-]+$/.test(metadata.session_id) ||

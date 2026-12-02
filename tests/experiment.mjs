@@ -29,7 +29,7 @@ const gmsiDatasets = Object.fromEntries(await Promise.all(["en", "ko"].map(async
 ])));
 const sessionId = "TEST_BIGFIVE_ONLY";
 const metadata = {
-  session_id: sessionId, experiment_version: "ccm_draft_09", condition: "condition_1",
+  session_id: sessionId, experiment_version: "ccm_draft_10", condition: "condition_1",
   sessions_completed: 0, verification_skip_sessions: true, completed_at: "2026-10-11T00:00:00.000Z"
 };
 
@@ -713,7 +713,7 @@ function finishRows(state, language="kor", condition="condition_1", sessions=0) 
   }).map((trial, page) => {
     const row = {
       ...state.properties, ...structuredClone(trial.data), trial_type:"survey-likert",
-      response:Object.fromEntries(trial.questions.map((question, index) => [question.name, (page * 9 + index) % 7])),
+      response:Object.fromEntries(trial.questions.map((question, index) => [question.name, (page * 12 + index) % 7])),
       note:'한글, "quoted"\nsecond line'
     };
     trial.on_finish(row);
@@ -759,7 +759,7 @@ test("normal/skip timelines in both conditions keep demographics first and Big F
     assert.equal(tasks.filter(task => task === "personality_traits").length,12);
     assert.deepEqual(tasks.slice(musicPosition),[...Array(2).fill("musical_sophistication"),...Array(12).fill("personality_traits"),"contact_information","debrief"]);
     const music = state.timeline.slice(musicPosition, musicPosition + 2);
-    assert.deepEqual(Array.from(music, trial => trial.questions.length), [9,9]);
+    assert.deepEqual(Array.from(music, trial => trial.questions.length), [12,11]);
     assert(music.every(trial => trial.data.questionnaire_language === (language === "eng" ? "en" : "ko")));
     assert(music.every(trial => trial.data.is_placeholder === false));
     const bigFive = state.timeline[musicPosition + 2];
@@ -995,11 +995,11 @@ test("five successful files share ID; JSON retains all raw data; experiment/proc
     assert.equal(state.requests.length,5);
     assert.equal(app.finishSurveyAndSave(),pending);
     const [json,main,procedural,bigfive,gmsi] = state.requests.map(request => request.parsed);
-    assert.equal(json.filename,`CCM_ccm_draft_09_${sessionId}.json`);
-    assert.equal(main.filename,`CCM_ccm_draft_09_${sessionId}.csv`);
-    assert.equal(procedural.filename,`CCM_ccm_draft_09_${sessionId}_procedural.csv`);
-    assert.equal(bigfive.filename,`CCM_ccm_draft_09_${sessionId}_bigfive.csv`);
-    assert.equal(gmsi.filename,`CCM_ccm_draft_09_${sessionId}_gmsi.csv`);
+    assert.equal(json.filename,`CCM_ccm_draft_10_${sessionId}.json`);
+    assert.equal(main.filename,`CCM_ccm_draft_10_${sessionId}.csv`);
+    assert.equal(procedural.filename,`CCM_ccm_draft_10_${sessionId}_procedural.csv`);
+    assert.equal(bigfive.filename,`CCM_ccm_draft_10_${sessionId}_bigfive.csv`);
+    assert.equal(gmsi.filename,`CCM_ccm_draft_10_${sessionId}_gmsi.csv`);
     const envelope = JSON.parse(json.data);
     assert.deepEqual(envelope.trials, original);
     assert.equal(envelope.session_id, sessionId);
@@ -1011,9 +1011,20 @@ test("five successful files share ID; JSON retains all raw data; experiment/proc
     assert.equal(resultParsed[1][resultParsed[0].indexOf("session_id")],sessionId);
     assert.equal(resultParsed[1][resultParsed[0].indexOf("completed_at")],envelope.completed_at);
     const musicParsed = parseCsv(gmsi.data);
-    assert.equal(musicParsed[0].length,19);
+    assert.equal(musicParsed[0].length,24);
+    const expectedMusicIds = ["AE_01","AE_02","AE_05","AE_07","EM_01","EM_02","EM_03","EM_04","EM_05","EM_06",
+      "MT_01","MT_02","MT_03","MT_06","MT_07","PA_04","PA_08","SA_01","SA_02","SA_03","SA_04","SA_05","SA_06"];
+    assert.deepEqual(musicParsed[0],["session_id",...expectedMusicIds]);
     assert.equal(musicParsed[1][0],sessionId);
-    assert.deepEqual(musicParsed[1].slice(1).map(Number),Array.from({length:18},(_,i)=>i%7+1));
+    assert.deepEqual(musicParsed[1].slice(1).map(Number),Array.from({length:23},(_,i)=>i%7+1));
+    const musicPages = envelope.trials.filter(row=>row.task==="musical_sophistication");
+    assert.deepEqual(musicPages.map(row=>Object.keys(row.response).length),[12,11]);
+    assert.deepEqual(musicPages.flatMap(row=>row.gmsi_answers.map(answer=>answer.id)),expectedMusicIds);
+    assert(musicPages.every(row=>row.questionnaire_version==="gold_msi_general_emotion_23_v1"));
+    const emotionNegative = musicPages[0].gmsi_answers.find(answer=>answer.id==="EM_02");
+    assert.equal(emotionNegative.negative,true);
+    assert.equal(emotionNegative.response_index,5);
+    assert.equal(emotionNegative.response_1_to_7,6);
     assert.deepEqual(state.rows,original);
     assert.equal(state.nodes["save-reference"].hidden,true);
     assert.equal(state.nodes["save-retry"].hidden,true);
@@ -1297,6 +1308,10 @@ test("recovery ZIP contains all four CSVs and full JSON in both conditions/langu
     assert.equal(state.requests.length,3);
     const files = await readResultsZip(state.archives[0]);
     const envelope = JSON.parse(files[0].data);
+    const recoveredMusic = parseCsv(files.find(file=>file.filename.endsWith("_gmsi.csv")).data);
+    assert.equal(recoveredMusic[0].length,24);
+    assert.equal(recoveredMusic[0].filter(id=>id==="EM_04").length,1);
+    assert.equal(recoveredMusic[1][recoveredMusic[0].indexOf("EM_02")],"6");
     const {trials,...metadata} = envelope;
     const datasetLanguage = language === "kor" ? "ko" : "en";
     assert.deepEqual(trials,before);
@@ -1314,7 +1329,7 @@ test("recovery ZIP contains all four CSVs and full JSON in both conditions/langu
       assert.equal(files[index].filename,state.requests[index].parsed.filename);
       assert.equal(files[index].data,state.requests[index].parsed.data);
     }
-    assert.equal(state.nodes["save-download"].download,`CCM_ccm_draft_09_${sessionId}.zip`);
+    assert.equal(state.nodes["save-download"].download,`CCM_ccm_draft_10_${sessionId}.zip`);
     assert.equal(state.nodes["save-download"].href,"blob:TEST_1");
     assert(state.nodes["save-recovery-help"].textContent.includes("ben701@kaist.ac.kr"));
     assert.deepEqual(state.rows,before);
@@ -1387,6 +1402,10 @@ test("incomplete/invalid GMSI stops preparation before any upload", async () => 
   for (const mutation of [
     state => state.rows.splice(state.rows.findIndex(row=>row.gmsi_page===2),1),
     state => {state.rows.find(row=>row.gmsi_page===1).response.AE_01=null;},
+    state => {delete state.rows.find(row=>row.gmsi_page===1).response.EM_02;},
+    state => {delete state.rows.find(row=>row.gmsi_page===2).response.SA_06;},
+    state => {state.rows.find(row=>row.gmsi_page===2).response.EM_06=0;},
+    state => {for (const row of state.rows.filter(row=>row.gmsi_page)) row.questionnaire_id="gold_msi_general_18";},
     state => {state.rows.find(row=>row.gmsi_page===2).gmsi_answers[0].response_1_to_7=1;}
   ]) {
     const {app,state} = makeApp(); await app.startExperiment(); finishRows(state); mutation(state);
@@ -1437,9 +1456,10 @@ function translationScreenDefinitions(state) {
   return JSON.parse(JSON.stringify(definitions));
 }
 
-const originalKoreanScreenHashes = {
-  "0": "cdbfd332896ddbe7675b0a5095364e302b574cd7281b5439a2cb52c2f8452bc5",
-  "1": "b28f3c8d52e210e85dfffacb76e84cd88d2e5a30c17d1e8c08239e5a764fe65b"
+// Includes the approved five GMSI Emotion additions and 12/11 pagination.
+const approvedKoreanScreenHashes = {
+  "0": "8a473fb5de16cecda7160afddbf170268633be669d1415d3a30e0a6cba5d6944",
+  "1": "cd2ee63aa400edc9dc290096194c40cc5a00d6fd55137a72bd3fb231e2a19893"
 };
 
 const approvedEnglishTranslations = [
@@ -1658,13 +1678,13 @@ function visibleTranslationText(value) {
     .replace(/\s+/g, " ").trim();
 }
 
-test("Korean screen definitions match the pre-translation survey in both conditions", async () => {
+test("Korean screen definitions preserve approved wording and expanded GMSI in both conditions", async () => {
   for (const condition of [0, 1]) {
     const {app, state} = makeApp({language:"kor", condition, skip:false});
     await app.startExperiment();
     const definitions = translationScreenDefinitions(state);
     const hash = createHash("sha256").update(JSON.stringify(definitions)).digest("hex");
-    assert.equal(hash, originalKoreanScreenHashes[condition]);
+    assert.equal(hash, approvedKoreanScreenHashes[condition]);
   }
 });
 

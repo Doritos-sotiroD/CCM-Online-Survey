@@ -32,17 +32,23 @@ uses different classification thresholds. We use the web app's pinned version.
 
 The adapted UI uses the application's existing pinned survey-likert plugin:
 12 pages of 10 required items, fixed source order, no preselected answers.
-`lang = "eng"` loads English; `lang = "kor"` loads Korean. There is no report,
-results screen, upstream account/storage integration, or participant download.
+The shared `language` setting in `index.html`'s `survey-startup-guard` selects
+the complete local dataset: `"eng"` loads `data/en.json`; `"kor"` loads
+`data/ko.json`. The application passes this setting to `loadBigFive` as `lang`.
+There is no report, results screen, or upstream account/storage integration.
 Scores are saved silently with the final questionnaire page.
+If final submission cannot be confirmed, the study's
+[manual recovery ZIP](../../docs/experiment.md#manual-recovery-zip) includes the
+full JSON and Big Five CSV. Downloading it does not confirm online submission.
 
 `export.js` verifies all 120 raw answers against their saved derived values and
 recomputes the results before any upload starts. The dedicated CSV has one row
 per `session_id`, raw-index/selected-position/scored-value columns for each UUID,
 all five domain and 30 facet scores/counts/classifications, and JSON cells with
 exact wording, response labels, item metadata, and page-level raw responses/timing.
-The full JSON export also retains every Big Five page. The main response CSV
-excludes only these Big Five pages, without deleting anything from live data.
+The full JSON export also retains every Big Five page. The experiment and
+procedural CSVs omit Big Five responses; the dedicated Big Five CSV retains
+their raw answers and results. Exporting does not delete anything from live data.
 
 Questionnaire code and data are distributed under the upstream MIT notice in
 `LICENSE` (Copyright 2024 B5 Holding AS). IPIP items are also
