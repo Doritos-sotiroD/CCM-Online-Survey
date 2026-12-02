@@ -29,7 +29,7 @@ const gmsiDatasets = Object.fromEntries(await Promise.all(["en", "ko"].map(async
 ])));
 const sessionId = "TEST_BIGFIVE_ONLY";
 const metadata = {
-  session_id: sessionId, experiment_version: "ccm_draft_10", condition: "condition_1",
+  session_id: sessionId, experiment_version: "ccm_draft_11", condition: "condition_1",
   sessions_completed: 0, verification_skip_sessions: true, completed_at: "2026-10-11T00:00:00.000Z"
 };
 
@@ -65,7 +65,7 @@ function startupHarness(language, bodyReady = true, navigator = {userAgent:"Mozi
     removeEventListener(name){listeners.delete(name);}
   };
   const source = html.match(/<script id="survey-startup-guard">([\s\S]*?)<\/script>/)[1]
-    .replace('const language = "kor";', `const language = "${language}";`);
+    .replace(/const language = "(?:kor|eng)";/, `const language = "${language}";`);
   const context = {document,window,navigator,location:{protocol:"https:"}};
   vm.runInNewContext(source + "\nglobalThis.startup = surveyStartup;",context);
   return {startup:context.startup,status,state,listeners,document};
@@ -444,7 +444,7 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
   let source = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
     .replace(/^  import .*;\r?\n/gm, "")
     .replace("  startExperiment();", "");
-  source += `\nglobalThis.app = {startExperiment,finishSurveyAndSave,uploadCompletedSession,experimentConfig,dataSavingConfig,buildParticipantQuestionnaires,buildConsentAndEligibility,buildIntroductionAndPractice,buildSecondSessionChoice,buildCondition1Trials,buildCondition2Trials,setCompleted:value=>{completedSessions=value;},getCompleted:()=>completedSessions,get sessionId(){return sessionId;}};`;
+  source += `\nglobalThis.app = {startExperiment,finishSurveyAndSave,uploadCompletedSession,experimentConfig,dataSavingConfig,buildParticipantQuestionnaires,buildConsentAndEligibility,buildIntroductionAndPractice,buildCondition1Trials,buildCondition2Trials,getCompleted:()=>completedSessions,get sessionId(){return sessionId;}};`;
   vm.runInNewContext(source,context,{filename:"index.html"});
   const app = context.app;
   state.currentAudioFile = "audio/0020.mp3";
@@ -707,7 +707,13 @@ test("replay loading, playback and media errors are visible and never permit ano
   }
 });
 
-function finishRows(state, language="kor", condition="condition_1", sessions=0) {
+function getMainSession(state) {
+  const sessions = state.timeline.filter(trial => trial.data?.session_number !== undefined);
+  assert.equal(sessions.length,1);
+  return sessions[0];
+}
+
+function finishRows(state, language="kor", condition="condition_1") {
   const musicRows = buildGmsiTrials({
     dataset: gmsiDatasets[language === "eng" ? "en" : "ko"], plugin:function SurveyLikert(){}, condition
   }).map((trial, page) => {
@@ -726,10 +732,9 @@ function finishRows(state, language="kor", condition="condition_1", sessions=0) 
     },trial_type:"survey-html-form"},
     {...state.properties, task:"demographics",trial_type:"survey-html-form",response:{age:"23",gender:"male",education:"bachelor"}},
     ...(state.properties.verification_skip_sessions ? [] : practiceRows(state.properties)),
-    ...experimentRows(state.properties,sessions),
+    ...experimentRows(state.properties,state.properties.sessions_completed),
     ...musicRows,
     ...completedPages(datasets[language === "eng" ? "en" : "ko"], condition).map(row => ({...state.properties,...row})),
-    {...state.properties, task:"contact_information",phase:"questionnaire",trial_type:"survey-html-form",response:{phone_number_1:"",phone_number_2:"",phone_number_3:"",phone_number:"",email_address:""}},
     {...state.properties, task:"debrief",trial_type:"html-button-response",debrief_acknowledged:true,time_elapsed:1800000}
   ];
 }
@@ -747,7 +752,7 @@ test("pilot eligibility form and procedural export use the same four questions i
   }
 });
 
-test("normal/skip timelines in both conditions keep demographics first and Big Five after listening", async () => {
+test("both conditions go from one main session directly to Gold-MSI and Big Five, or skip listening for verification", async () => {
   for (const condition of [0,1]) for (const skip of [false,true]) for (const language of ["eng","kor"]) {
     const {app,state} = makeApp({condition,skip,language});
     await app.startExperiment();
@@ -757,7 +762,7 @@ test("normal/skip timelines in both conditions keep demographics first and Big F
     const musicPosition = tasks.indexOf("musical_sophistication");
     assert.equal(tasks.filter(task => task === "demographics").length,1);
     assert.equal(tasks.filter(task => task === "personality_traits").length,12);
-    assert.deepEqual(tasks.slice(musicPosition),[...Array(2).fill("musical_sophistication"),...Array(12).fill("personality_traits"),"contact_information","debrief"]);
+    assert.deepEqual(tasks.slice(musicPosition),[...Array(2).fill("musical_sophistication"),...Array(12).fill("personality_traits"),"debrief"]);
     const music = state.timeline.slice(musicPosition, musicPosition + 2);
     assert.deepEqual(Array.from(music, trial => trial.questions.length), [12,11]);
     assert(music.every(trial => trial.data.questionnaire_language === (language === "eng" ? "en" : "ko")));
@@ -766,6 +771,7 @@ test("normal/skip timelines in both conditions keep demographics first and Big F
     assert.equal(bigFive.data.questionnaire_language, language === "eng" ? "en" : "ko");
     assert.equal(state.properties.verification_skip_sessions,skip);
     assert.equal(app.getCompleted(),0);
+    assert.equal(state.properties.sessions_completed,0);
     if (skip) {
       assert.equal(state.metadataRequests,0);
       assert.equal(state.samplingRequests.length,0);
@@ -773,57 +779,48 @@ test("normal/skip timelines in both conditions keep demographics first and Big F
       assert.equal(state.timeline.some(trial => trial.timeline),false);
     } else {
       assert.equal(state.metadataRequests,1);
-      assert.equal(tasks.includes("second_session_choice"),true);
-      const choicePosition = tasks.indexOf("second_session_choice");
-      const first = state.timeline[choicePosition - 1];
-      const second = state.timeline[choicePosition + 1];
-      first.on_timeline_finish();
+      assert.equal(tasks.includes("second_session_choice"),false);
+      const main = getMainSession(state);
+      assert.equal(main.data.session_number,1);
+      assert.equal(state.timeline[musicPosition - 1],main);
+      main.on_timeline_finish();
       assert.equal(app.getCompleted(),1);
-      const choice = state.timeline[choicePosition];
-      choice.on_finish({response:1});
-      assert.equal(second.conditional_function(),false);
-      choice.on_finish({response:0});
-      assert.equal(second.conditional_function(),true);
-      second.timeline[0].on_timeline_finish();
-      assert.equal(app.getCompleted(),2);
-      assert.equal(first.data.session_number,1);
-      assert.equal(second.timeline[0].data.session_number,2);
+      assert.equal(state.properties.sessions_completed,1);
     }
   }
 });
 
-test("startup samples 63 distinct numbers from 1–200, maps them by 20 and reserves disjoint 3/30/30 batches", async () => {
+test("startup samples 33 distinct numbers from 1–200 and reserves disjoint 3/30 batches", async () => {
   for (const condition of [0,1]) for (const reverse of [false,true]) {
     const {app,state} = makeApp({condition,skip:false,sample:(pool,count)=>{
       assert.deepEqual(Array.from(pool),Array.from({length:200},(_,i)=>i+1));
       return reverse ? pool.slice(-count).reverse() : pool.slice(0,count);
     }});
     await app.startExperiment();
-    assert.deepEqual(state.samplingRequests,[{size:200,count:63}]);
+    assert.deepEqual(state.samplingRequests,[{size:200,count:33}]);
     assert.equal(state.properties.stimulus_pool_size,200);
     assert.equal(state.properties.stimulus_first_number,20);
-    const {practiceAudioFiles,audioFiles,secondSessionAudioFiles} = app.experimentConfig;
-    assert.deepEqual([practiceAudioFiles.length,audioFiles.length,secondSessionAudioFiles.length],[3,30,30]);
-    assert.equal(new Set([...practiceAudioFiles,...audioFiles,...secondSessionAudioFiles]).size,63);
+    const {practiceAudioFiles,audioFiles} = app.experimentConfig;
+    assert.deepEqual([practiceAudioFiles.length,audioFiles.length],[3,30]);
+    assert.equal(new Set([...practiceAudioFiles,...audioFiles]).size,33);
     assert.deepEqual(Array.from(practiceAudioFiles),reverse
       ? ["audio/4000.mp3","audio/3980.mp3","audio/3960.mp3"]
       : ["audio/0020.mp3","audio/0040.mp3","audio/0060.mp3"]);
     assert.equal(audioFiles[0],reverse ? "audio/3940.mp3" : "audio/0080.mp3");
-    assert.equal(secondSessionAudioFiles.at(-1),reverse ? "audio/2760.mp3" : "audio/1260.mp3");
-    if (!reverse) assert.equal(secondSessionAudioFiles[16],"audio/1000.mp3");
-    assert(![...practiceAudioFiles,...audioFiles,...secondSessionAudioFiles].includes("audio/practice.mp3"));
+    assert.equal(audioFiles.at(-1),reverse ? "audio/3360.mp3" : "audio/0660.mp3");
+    assert(![...practiceAudioFiles,...audioFiles].includes("audio/practice.mp3"));
     const instructionsPosition = state.timeline.findIndex(trial=>trial.data?.task === "instructions");
     assert.deepEqual(Array.from(state.timeline[instructionsPosition + 1].audio),Array.from(practiceAudioFiles));
-    const choicePosition = state.timeline.findIndex(trial=>trial.data?.task === "second_session_choice");
-    assert.deepEqual(Array.from(state.timeline[choicePosition - 1].timeline[0].audio),Array.from(audioFiles));
-    assert.deepEqual(Array.from(state.timeline[choicePosition + 1].timeline[0].timeline[0].audio),Array.from(secondSessionAudioFiles));
-    const firstSessionTrials = state.timeline[choicePosition - 1].timeline;
+    const mainTrials = getMainSession(state).timeline;
+    assert.deepEqual(Array.from(mainTrials[0].audio),Array.from(audioFiles));
     if (condition === 0) {
-      assert.equal(firstSessionTrials[1].timeline_variables[0].stimulusId,reverse ? "3940" : "0080");
-      assert.equal(firstSessionTrials[1].timeline_variables[0].workId,reverse ? "WORK_3940" : "WORK_80");
+      assert.equal(mainTrials[1].timeline_variables.length,30);
+      assert.equal(mainTrials[1].timeline_variables[0].stimulusId,reverse ? "3940" : "0080");
+      assert.equal(mainTrials[1].timeline_variables[0].workId,reverse ? "WORK_3940" : "WORK_80");
     } else {
-      assert.equal(firstSessionTrials[1].data.stimulus_id,reverse ? "3940" : "0080");
-      assert.equal(firstSessionTrials[1].data.work_id,reverse ? "WORK_3940" : "WORK_80");
+      assert.equal(mainTrials.length,1 + 30 * 3);
+      assert.equal(mainTrials[1].data.stimulus_id,reverse ? "3940" : "0080");
+      assert.equal(mainTrials[1].data.work_id,reverse ? "WORK_3940" : "WORK_80");
     }
   }
 });
@@ -879,7 +876,10 @@ test("practice uses one fresh reserved clip per attempt, permits early exit and 
 });
 
 test("undersized pools, invalid sampling and overlapping practice clips fail explicitly", async () => {
-  const undersized = makeApp({skip:false,poolSize:62});
+  const minimum = makeApp({skip:false,poolSize:33});
+  await minimum.app.startExperiment();
+  assert.deepEqual(minimum.state.samplingRequests,[{size:33,count:33}]);
+  const undersized = makeApp({skip:false,poolSize:32});
   await assert.rejects(undersized.app.startExperiment(),/STIMULUS_POOL_CONFIG_INVALID/);
   assert.equal(undersized.state.runs,0);
   for (const step of [0,-20,1.5,undefined,Number.MAX_SAFE_INTEGER]) {
@@ -904,83 +904,46 @@ test("undersized pools, invalid sampling and overlapping practice clips fail exp
     await assert.rejects(app.startExperiment(),/STIMULUS_SELECTION_INVALID/);
     assert.equal(state.runs,0);
   }
-  for (const condition of [0,1]) for (const source of ["audioFiles","secondSessionAudioFiles"]) {
+  for (const condition of [0,1]) {
     const {app} = makeApp({condition,skip:false});
     await app.startExperiment();
-    app.experimentConfig.practiceAudioFiles[0] = app.experimentConfig[source][0];
+    app.experimentConfig.practiceAudioFiles[0] = app.experimentConfig.audioFiles[0];
     assert.throws(()=>app.buildIntroductionAndPractice(),/PRACTICE_STIMULI_INVALID/);
   }
 });
 
-test("contact page has three optional phone segments and email after Big Five in both timelines", async () => {
-  for (const condition of [0,1]) for (const skip of [false,true]) {
-    const {app,state} = makeApp({condition,skip});
+test("both languages and conditions go from Big Five to debrief without participant contact fields", async () => {
+  for (const condition of [0,1]) for (const skip of [false,true]) for (const language of ["eng","kor"]) {
+    const {app,state} = makeApp({condition,skip,language});
     await app.startExperiment();
-    const contacts = state.timeline.filter(trial => trial.data?.task === "contact_information");
-    assert.equal(contacts.length,1);
-    const contact = contacts[0];
-    const position = state.timeline.indexOf(contact);
-    assert.equal(state.timeline[position - 1].data.task,"personality_traits");
-    assert.equal(state.timeline[position + 1].data.task,"debrief");
-    assert.equal(contact.data.condition,state.properties.condition);
-    assert.equal(contact.data.phase,"questionnaire");
-    assert.equal(contact.dataAsArray,false);
-    assert.equal(contact.button_label,"다음");
-    const inputs = Array.from(contact.html.matchAll(/<input\b[^>]*>/g), match => match[0]);
-    assert.equal(inputs.length,4);
-    for (const [index, length] of [3,4,4].entries()) {
-      assert(inputs[index].includes(`name="phone_number_${index + 1}" type="tel"`));
-      assert(inputs[index].includes('inputmode="numeric"'));
-      assert(inputs[index].includes(`pattern="[0-9]{${length}}" maxlength="${length}"`));
-    }
-    assert.match(inputs[3],/name="email_address" type="email"/);
-    assert(inputs.every(input => !/\brequired\b|\bvalue\s*=/.test(input)));
+    assert.equal(state.timeline.at(-2).data.task,"personality_traits");
+    assert.equal(state.timeline.at(-1).data.task,"debrief");
+    const definitions = JSON.stringify(translationScreenDefinitions(state));
+    assert.doesNotMatch(definitions,/contact_information|phone_number|email_address|participant-phone|participant-email|type=\\"(?:tel|email)\\"/);
+    assert.match(state.timeline.at(-1).stimulus,/ben701@kaist.ac.kr/);
   }
 });
 
-test("contact completion retains phone segments and rejects incomplete or non-digit numbers", async () => {
-  for (const condition of [0,1]) {
-    const {app,state} = makeApp({condition});
+test("both conditions save all five files without collecting participant contacts", async () => {
+  for (const condition of [0,1]) for (const skip of [false,true]) for (const language of ["eng","kor"]) {
+    const {app,state} = makeApp({condition,skip,language});
     await app.startExperiment();
-    const contact = state.timeline.find(trial => trial.data?.task === "contact_information");
-    for (const parts of [["","",""],["010","0123","4567"],["000","0000","0000"]]) {
-      const response = {phone_number_1:parts[0],phone_number_2:parts[1],phone_number_3:parts[2],email_address:""};
-      const raw = structuredClone(response);
-      contact.on_finish({response});
-      assert.deepEqual(response,{...raw,phone_number:parts.join("")});
-    }
-    for (const parts of [["010","",""],["","1234","5678"],["01","1234","5678"],["010","1234","567"],["010","1234","56789"],["abc","1234","5678"],[undefined,"",""],[10,"1234","5678"]]) {
-      assert.throws(() => contact.on_finish({response:{phone_number_1:parts[0],phone_number_2:parts[1],phone_number_3:parts[2]}}),/CONTACT_PHONE_INVALID/);
-    }
-  }
-});
-
-test("optional contacts retain raw phone segments in JSON and export digits only to procedural CSV", async () => {
-  const responses = [
-    {phone_number_1:"",phone_number_2:"",phone_number_3:"",email_address:""},
-    {phone_number_1:"010",phone_number_2:"0123",phone_number_3:"4567",email_address:""},
-    {phone_number_1:"",phone_number_2:"",phone_number_3:"",email_address:"pilot@example.invalid"},
-    {phone_number_1:"000",phone_number_2:"0000",phone_number_3:"0000",email_address:"pilot@example.invalid"}
-  ];
-  for (const condition of [0,1]) for (const response of responses) {
-    const {app,state} = makeApp({condition});
-    await app.startExperiment();
-    finishRows(state,"kor",state.properties.condition);
-    const contactRow = state.rows.find(row => row.task === "contact_information");
-    contactRow.response = structuredClone(response);
-    state.timeline.find(trial => trial.data?.task === "contact_information").on_finish(contactRow);
+    if (!skip) getMainSession(state).on_timeline_finish();
+    finishRows(state,language,state.properties.condition);
     const original = structuredClone(state.rows);
     await app.finishSurveyAndSave();
     assert.equal(state.requests.length,5);
-    const [json,main,procedural,bigfive,gmsi] = state.requests.map(request => request.parsed);
-    assert.deepEqual(JSON.parse(json.data).trials,original);
-    const parsed = parseCsv(procedural.data);
-    assert.deepEqual(parsed[0].slice(-2),["phone_number","email_address"]);
-    assert.deepEqual(parsed[1].slice(-2),[response.phone_number_1 + response.phone_number_2 + response.phone_number_3,response.email_address]);
-    for (const file of [main,bigfive,gmsi]) {
+    const [json,...csvs] = state.requests.map(request => request.parsed);
+    const saved = JSON.parse(json.data);
+    assert.deepEqual(saved.trials,original);
+    assert.doesNotMatch(json.data,/contact_information|phone_number|email_address/);
+    for (const file of csvs) {
       assert(!parseCsv(file.data)[0].some(field => ["phone_number","email_address"].includes(field)));
     }
     assert.deepEqual(state.rows,original);
+    assert.equal(state.nodes["save-status"].textContent,language === "eng"
+      ? "Your responses have been saved. Thank you for participating."
+      : "응답이 저장되었습니다. 참여해 주셔서 감사합니다.");
   }
 });
 
@@ -995,18 +958,18 @@ test("five successful files share ID; JSON retains all raw data; experiment/proc
     assert.equal(state.requests.length,5);
     assert.equal(app.finishSurveyAndSave(),pending);
     const [json,main,procedural,bigfive,gmsi] = state.requests.map(request => request.parsed);
-    assert.equal(json.filename,`CCM_ccm_draft_10_${sessionId}.json`);
-    assert.equal(main.filename,`CCM_ccm_draft_10_${sessionId}.csv`);
-    assert.equal(procedural.filename,`CCM_ccm_draft_10_${sessionId}_procedural.csv`);
-    assert.equal(bigfive.filename,`CCM_ccm_draft_10_${sessionId}_bigfive.csv`);
-    assert.equal(gmsi.filename,`CCM_ccm_draft_10_${sessionId}_gmsi.csv`);
+    assert.equal(json.filename,`CCM_ccm_draft_11_${sessionId}.json`);
+    assert.equal(main.filename,`CCM_ccm_draft_11_${sessionId}.csv`);
+    assert.equal(procedural.filename,`CCM_ccm_draft_11_${sessionId}_procedural.csv`);
+    assert.equal(bigfive.filename,`CCM_ccm_draft_11_${sessionId}_bigfive.csv`);
+    assert.equal(gmsi.filename,`CCM_ccm_draft_11_${sessionId}_gmsi.csv`);
     const envelope = JSON.parse(json.data);
     assert.deepEqual(envelope.trials, original);
     assert.equal(envelope.session_id, sessionId);
     const mainParsed = parseCsv(main.data);
     assert.deepEqual(mainParsed,[ ["trial_no","work_id","session_id","familiarity","response_time_seconds"] ]);
     const procedureParsed = parseCsv(procedural.data);
-    assert.deepEqual(procedureParsed[1],[sessionId,"","0","30","true","yes","no","no","no","0","0","",""]);
+    assert.deepEqual(procedureParsed[1],[sessionId,"","0","30","true","yes","no","no","no","0","0"]);
     const resultParsed = parseCsv(bigfive.data);
     assert.equal(resultParsed[1][resultParsed[0].indexOf("session_id")],sessionId);
     assert.equal(resultParsed[1][resultParsed[0].indexOf("completed_at")],envelope.completed_at);
@@ -1032,22 +995,25 @@ test("five successful files share ID; JSON retains all raw data; experiment/proc
   }
 });
 
-test("normal runs export 30/60 combined music trials for either condition and preserve raw JSON", async () => {
-  for (const condition of [0,1]) for (const sessions of [1,2]) {
+test("normal runs export 30 music trials for either condition and preserve raw JSON", async () => {
+  for (const condition of [0,1]) {
     const {app,state} = makeApp({condition,skip:false});
     await app.startExperiment();
-    const choice = state.timeline.findIndex(trial=>trial.data?.task === "second_session_choice");
-    state.timeline[choice-1].on_timeline_finish();
-    if (sessions === 2) state.timeline[choice+1].timeline[0].on_timeline_finish();
-    finishRows(state,"kor",condition === 0 ? "condition_1" : "condition_2",sessions);
+    getMainSession(state).on_timeline_finish();
+    finishRows(state,"kor",state.properties.condition);
     const before = structuredClone(state.rows);
     await app.finishSurveyAndSave();
     assert.equal(state.requests.length,5);
     const [json,experiment,procedure] = state.requests.map(request=>request.parsed);
-    assert.deepEqual(JSON.parse(json.data).trials,before);
+    const envelope = JSON.parse(json.data);
+    assert.equal(envelope.sessions_completed,1);
+    assert.deepEqual(envelope.trials,before);
+    const mainRows = envelope.trials.filter(row => row.phase === "main");
+    assert.equal(mainRows.length,90);
+    assert(mainRows.every(row => row.session_number === 1));
     const parsed = parseCsv(experiment.data);
-    assert.equal(parsed.length,sessions*30+1);
-    assert.equal(parsed.at(-1)[0],String(sessions*30));
+    assert.equal(parsed.length,31);
+    assert.equal(parsed.at(-1)[0],"30");
     assert.equal(parsed[0][2],"session_id");
     assert.equal(parsed[1][2],sessionId);
     assert.equal(parsed[0].includes("task"),false);
@@ -1056,8 +1022,8 @@ test("normal runs export 30/60 combined music trials for either condition and pr
     if (condition === 1) {
       const column = parsed[0].indexOf("predictability");
       assert.equal(column,parsed[0].indexOf("certainty") + 1);
-      const emotionRows = JSON.parse(json.data).trials.filter(row => row.task === "dimensional_rating");
-      assert.equal(emotionRows.length,sessions * 30);
+      const emotionRows = mainRows.filter(row => row.task === "dimensional_rating");
+      assert.equal(emotionRows.length,30);
       for (const [index,row] of emotionRows.entries()) {
         assert.equal(row.rating_predictability,row.response.predictability + 1);
         assert.equal(Number(parsed[index + 1][column]),row.rating_predictability);
@@ -1067,13 +1033,13 @@ test("normal runs export 30/60 combined music trials for either condition and pr
     }
     const summary = parseCsv(procedure.data);
     assert.equal(summary[1][1],condition === 0 ? "condition_1" : "condition_2");
-    assert.equal(summary[1][2],String(sessions));
+    assert.equal(summary[1][2],"1");
     assert.equal(summary[1][summary[0].indexOf("practice_sessions_completed")],"2");
     assert.deepEqual(state.rows,before);
   }
 });
 
-test("main response counters follow presentation order, match within each clip and restart in each session", async () => {
+test("main response counters follow presentation order and match within each of the 30 clips", async () => {
   for (const condition of [0,1]) for (const language of ["kor","eng"]) {
     const {app,state,context} = makeApp({condition,language,skip:false,shuffle:array=>[...array].reverse()});
     await app.startExperiment();
@@ -1082,38 +1048,34 @@ test("main response counters follow presentation order, match within each clip a
     context.document.createElement = document.createElement;
     context.navigator = {platform:"Win32"};
 
-    const choice = state.timeline.findIndex(trial=>trial.data?.task === "second_session_choice");
-    const sessions = [state.timeline[choice - 1],state.timeline[choice + 1].timeline[0]];
-    for (const session of sessions) {
-      const trials = session.timeline;
-      if (condition === 0) {
-        assert.equal(trials[1].randomize_order,true);
-        assert.throws(()=>trials[1].timeline[2].on_load(),/TRIAL_COUNTER_INVALID/);
-      } else {
-        // Shuffling changes source positions; the first displayed clip is still 1/30.
-        assert.equal(trials[1].data.source_index,30);
-      }
-      for (let index=0;index<30;index++) {
-        const [listening,emotion,familiarity] = condition === 0
-          ? trials[1].timeline : trials.slice(1 + index * 3,4 + index * 3);
-        counters.length = 0;
-        state.now = 10000 + index * 1000;
-        const listeningRow = {};
-        listening.on_finish(listeningRow);
-        assert.deepEqual(Object.keys(listeningRow),["excerpt_ended_at_ms"]);
-        emotion.on_start?.();
-        emotion.on_load();
-        familiarity.on_load();
-        assert.deepEqual(counters,[
-          {selector:condition === 0 ? "#jspsych-html-button-response-btngroup" : "#jspsych-survey-likert-next",text:`${index + 1}/30`,className:"trial-counter"},
-          {selector:"#jspsych-survey-likert-next",text:`${index + 1}/30`,className:"trial-counter"}
-        ]);
-        state.now += 500;
-        const familiarityRow = {response:{familiarity:4}};
-        familiarity.on_finish(familiarityRow);
-        assert.equal(familiarityRow.response_time_seconds,0.5);
-        assert.equal(familiarityRow.familiarity_rating_1_to_9,5);
-      }
+    const trials = getMainSession(state).timeline;
+    if (condition === 0) {
+      assert.equal(trials[1].randomize_order,true);
+      assert.throws(()=>trials[1].timeline[2].on_load(),/TRIAL_COUNTER_INVALID/);
+    } else {
+      // Shuffling changes source positions; the first displayed clip is still 1/30.
+      assert.equal(trials[1].data.source_index,30);
+    }
+    for (let index=0;index<30;index++) {
+      const [listening,emotion,familiarity] = condition === 0
+        ? trials[1].timeline : trials.slice(1 + index * 3,4 + index * 3);
+      counters.length = 0;
+      state.now = 10000 + index * 1000;
+      const listeningRow = {};
+      listening.on_finish(listeningRow);
+      assert.deepEqual(Object.keys(listeningRow),["excerpt_ended_at_ms"]);
+      emotion.on_start?.();
+      emotion.on_load();
+      familiarity.on_load();
+      assert.deepEqual(counters,[
+        {selector:condition === 0 ? "#jspsych-html-button-response-btngroup" : "#jspsych-survey-likert-next",text:`${index + 1}/30`,className:"trial-counter"},
+        {selector:"#jspsych-survey-likert-next",text:`${index + 1}/30`,className:"trial-counter"}
+      ]);
+      state.now += 500;
+      const familiarityRow = {response:{familiarity:4}};
+      familiarity.on_finish(familiarityRow);
+      assert.equal(familiarityRow.response_time_seconds,0.5);
+      assert.equal(familiarityRow.familiarity_rating_1_to_9,5);
     }
 
     counters.length = 0;
@@ -1157,18 +1119,15 @@ test("actual trial callbacks time from clip end to familiarity submission across
 
 test("invalid experiment or procedural data prevents every upload", async () => {
   for (const [code,mutate] of [
+    ["SAVE_CSV_SERIALIZE",state=>{state.rows.splice(state.rows.findLastIndex(row=>row.phase === "main" && row.task === "familiarity"),1);}],
     ["SAVE_CSV_SERIALIZE",state=>{state.rows.find(row=>row.phase === "main" && row.task === "familiarity").response_time_seconds = 0;}],
     ["SAVE_PROCEDURAL_SERIALIZE",state=>{delete state.rows.find(row=>row.task === "eligibility").response.eligibility_4;}],
     ["SAVE_PROCEDURAL_SERIALIZE",state=>{state.rows.find(row=>row.task === "eligibility").response.eligibility_3 = "invalid";}],
-    ["SAVE_PROCEDURAL_SERIALIZE",state=>{state.rows.splice(state.rows.findIndex(row=>row.task === "contact_information"),1);}],
-    ["SAVE_PROCEDURAL_SERIALIZE",state=>{state.rows.splice(state.rows.length-1,0,structuredClone(state.rows.find(row=>row.task === "contact_information")));}],
-    ["SAVE_PROCEDURAL_SERIALIZE",state=>{state.rows.find(row=>row.task === "contact_information").response.phone_number = 100;}],
     ["SAVE_PROCEDURAL_SERIALIZE",state=>{state.rows.find(row=>row.task === "instructions").rt = NaN;}]
   ]) {
     const {app,state} = makeApp({skip:false}); await app.startExperiment();
-    const choice = state.timeline.findIndex(trial=>trial.data?.task === "second_session_choice");
-    state.timeline[choice-1].on_timeline_finish();
-    finishRows(state,"kor","condition_1",1); mutate(state);
+    getMainSession(state).on_timeline_finish();
+    finishRows(state); mutate(state);
     app.finishSurveyAndSave(); await flush();
     assert.equal(state.requests.length,0);
     assert.equal(state.display.dataset.submissionCode,code);
@@ -1185,9 +1144,8 @@ test("missing, invalid or inconsistent predictability stops preparation before a
   for (const language of ["eng", "kor"]) for (const mutate of mutations) {
     const {app,state} = makeApp({condition:1,language,skip:false});
     await app.startExperiment();
-    const choice = state.timeline.findIndex(trial => trial.data?.task === "second_session_choice");
-    state.timeline[choice - 1].on_timeline_finish();
-    finishRows(state,language,"condition_2",1);
+    getMainSession(state).on_timeline_finish();
+    finishRows(state,language,"condition_2");
     mutate(state.rows.find(row => row.task === "dimensional_rating"));
     const before = structuredClone(state.rows);
     app.finishSurveyAndSave();
@@ -1289,17 +1247,15 @@ test("queue, duplicate, rejection and malformed confirmations never claim succes
 });
 
 test("recovery ZIP contains all four CSVs and full JSON in both conditions/languages after a partial upload", async () => {
-  for (const language of ["kor","eng"]) for (const conditionNumber of [0,1]) for (const sessions of [1,2]) {
+  for (const language of ["kor","eng"]) for (const conditionNumber of [0,1]) {
     const condition = conditionNumber === 0 ? "condition_1" : "condition_2";
     const {app,state} = makeApp({language,condition:conditionNumber,skip:false,upload:async number=>{
       if (number === 3) throw new Error("TEST_NETWORK_FAILURE");
       return {status:201,json:async()=>({message:"Success"})};
     }});
     await app.startExperiment();
-    const choice = state.timeline.findIndex(trial=>trial.data?.task === "second_session_choice");
-    state.timeline[choice-1].on_timeline_finish();
-    if (sessions === 2) state.timeline[choice+1].timeline[0].on_timeline_finish();
-    finishRows(state,language,condition,sessions);
+    getMainSession(state).on_timeline_finish();
+    finishRows(state,language,condition);
     const before = structuredClone(state.rows);
     let resolved=false;
     app.finishSurveyAndSave().then(()=>{resolved=true;});
@@ -1329,7 +1285,7 @@ test("recovery ZIP contains all four CSVs and full JSON in both conditions/langu
       assert.equal(files[index].filename,state.requests[index].parsed.filename);
       assert.equal(files[index].data,state.requests[index].parsed.data);
     }
-    assert.equal(state.nodes["save-download"].download,`CCM_ccm_draft_10_${sessionId}.zip`);
+    assert.equal(state.nodes["save-download"].download,`CCM_ccm_draft_11_${sessionId}.zip`);
     assert.equal(state.nodes["save-download"].href,"blob:TEST_1");
     assert(state.nodes["save-recovery-help"].textContent.includes("ben701@kaist.ac.kr"));
     assert.deepEqual(state.rows,before);
@@ -1458,8 +1414,8 @@ function translationScreenDefinitions(state) {
 
 // Includes the approved five GMSI Emotion additions and 12/11 pagination.
 const approvedKoreanScreenHashes = {
-  "0": "8a473fb5de16cecda7160afddbf170268633be669d1415d3a30e0a6cba5d6944",
-  "1": "cd2ee63aa400edc9dc290096194c40cc5a00d6fd55137a72bd3fb231e2a19893"
+  "0": "1636ea9e539f9dbd6ef8d48de4c0ba381a5d0f1cda82351b3e0992b19201e25d",
+  "1": "7e14b2dbdeb97c0b096cf7b4895da3468b045129fd57931ef2535eb77c97b2b8"
 };
 
 const approvedEnglishTranslations = [
@@ -1471,15 +1427,12 @@ const approvedEnglishTranslations = [
   "Please enable JavaScript to start the experiment.",
   "Progress",
   "Music and Emotion Experiment",
-  "Hello!",
-  "Thank you for your interest in this experiment.",
-  "In this experiment, you will listen to short music clips and report the emotions you feel.",
-  "This is a pilot experiment, and its results will not be used for research.",
-  "The personal information collected in this experiment is listed below and will be used only for research purposes.",
-  "The personal information collected and used includes age, gender, education level, survey responses, and the email address and telephone number used to verify and contact participants.",
-  "Personal information is collected and used to verify eligibility for the study, examine how individual characteristics and various musical variables affect the emotions experienced while listening to music, and conduct the prize draw and distribute prizes.",
-  "By clicking [Next], you agree to the collection and use of the personal information described above and proceed with the experiment.",
-  "If you do not agree, please exit the experiment.",
+  "Thank you for your interest in this study at KAIST. Before you decide whether to participate, please read the information below.",
+  "You will listen to short music clips and report the emotions you feel. Your responses will help us understand what emotions people experience while listening to music and how those experiences vary with individual characteristics. You will need headphones or earphones. The listening session is expected to take 30–40 minutes.",
+  "We will ask for your age, gender, and level of education. We will also ask eligibility questions about hearing, hand movement, and neurological or psychiatric conditions. In addition to your responses to the music clips, we will ask about your personality and musical experience.",
+  "The information you provide will be used to assess eligibility and for research analysis and will not be used for any other purposes.",
+  "Participation is voluntary. You can stop before submitting your responses by closing this page. If you have questions about the study, please contact Hyeonyong Lee at ben701@kaist.ac.kr.",
+  "If you agree to participate and to the collection and use of the information described above, click [Next]. If you do not agree, please close this page.",
   "Next",
   "Study Eligibility Questionnaire",
   "1. Are you between 20 and 64 years old, inclusive?",
@@ -1523,7 +1476,7 @@ const approvedEnglishTranslations = [
   "Please check your internet connection, then contact the researcher.",
   "Experiment Instructions",
   "In this experiment, you will listen to five-second music clips and report the emotions you feel.",
-  "You may complete up to two sessions of 30 trials each. Each session is expected to take 30–40 minutes.",
+  "You will complete one listening session of 30 trials. The session is expected to take 30–40 minutes.",
   "There are no right or wrong answers. Please answer honestly based on how you feel.",
   "You will begin with practice trials.",
   "You may complete up to three practice trials. You can choose to proceed to the main experiment before completing all three.",
@@ -1567,19 +1520,6 @@ const approvedEnglishTranslations = [
   "The excerpt could not be replayed.",
   "Please contact the researcher.",
   "1/30",
-  "You have finished the first session.",
-  "Would you like to do a second session?",
-  "If you choose 'No', the experiment will end after a short survey",
-  "If you choose 'Yes', you will repeat another 30 trials, and will be rewarded accordingly",
-  "Contact Information",
-  "We collect the contact details below to award coffee gift vouchers to selected pilot participants through a prize draw.",
-  "Providing contact information is optional. You may leave these fields blank if you prefer.",
-  "Telephone number (optional)",
-  "Please enter your telephone number in the format 000-0000-0000.",
-  "Email address (optional)",
-  "First 3 digits of telephone number",
-  "Middle 4 digits of telephone number",
-  "Last 4 digits of telephone number",
   "About the Study and Completion",
   "You have answered all the questions.",
   "Thank you for participating.",

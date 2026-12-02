@@ -21,8 +21,12 @@ and `Mark Andre_iv 9.mp3` are outside the eligible list.
 
 The full composer names as stored are sorted first, then the work titles,
 using case-insensitive Unicode order with the original filename to break ties.
-The regular sources are positions 9, 18, ..., 4500. Their durations are validated
-before the first preview. Replacement sources are checked when reached.
+The regular sources are positions 9, 18, ..., 4500. When the selector reaches a
+regular or replacement source, it reads the full MP3 so OneDrive can download
+any missing data. It then validates the duration before extracting a candidate.
+The terminal shows which source it is preparing. If the read fails or takes
+more than ten minutes, check that OneDrive is running and connected, then run
+the same command again to resume.
 
 Each candidate is extracted and then played automatically. Press these keys
 directly; **Enter is not required**, and the controls work during playback:

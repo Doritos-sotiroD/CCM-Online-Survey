@@ -15,7 +15,6 @@ function complete(condition = "condition_1", sessions = 2, skip = false, attempt
     ...musicRows(metadata, sessions),
     {...metadata, task: "musical_sophistication", response: {AE_01: 3}},
     {...metadata, task: "personality_traits", response: {TEST_ITEM: 3}},
-    {...metadata, task: "contact_information", response: {phone_number_1: "", phone_number_2: "", phone_number_3: "", phone_number: "", email_address: ""}},
     {...metadata, task: "debrief", debrief_acknowledged: true, time_elapsed: 1200000}
   ];
   return {rows, metadata};
@@ -77,8 +76,8 @@ test("procedural CSV contains just one summary with final counts and durations i
     const {rows, metadata} = complete(condition);
     const before = structuredClone(rows);
     const parsed = parseStudyCsv(createProceduralCsv(rows, metadata));
-    assert.deepEqual(parsed[0], ["session_id", "condition", "sessions_completed", "overall_duration_minutes", "consented", "eligibility_1", "eligibility_2", "eligibility_3", "eligibility_4", "instruction_duration_minutes", "practice_sessions_completed", "phone_number", "email_address"]);
-    assert.deepEqual(parsed[1], [metadata.session_id, condition, "2", "20", "true", "yes", "no", "no", "no", "0.75", "2", "", ""]);
+    assert.deepEqual(parsed[0], ["session_id", "condition", "sessions_completed", "overall_duration_minutes", "consented", "eligibility_1", "eligibility_2", "eligibility_3", "eligibility_4", "instruction_duration_minutes", "practice_sessions_completed"]);
+    assert.deepEqual(parsed[1], [metadata.session_id, condition, "2", "20", "true", "yes", "no", "no", "no", "0.75", "2"]);
     assert.equal(parsed.length, 2);
     assert.deepEqual(rows, before);
   }
@@ -89,7 +88,7 @@ test("verification exports have no invented trial rows, completed condition or p
     const {rows, metadata} = complete(condition, 0, true);
     assert.equal(parseStudyCsv(createExperimentCsv(rows, metadata)).length, 1);
     const parsed = parseStudyCsv(createProceduralCsv(rows, metadata));
-    assert.deepEqual(parsed[1], [metadata.session_id, "", "0", "20", "true", "yes", "no", "no", "no", "0", "0", "", ""]);
+    assert.deepEqual(parsed[1], [metadata.session_id, "", "0", "20", "true", "yes", "no", "no", "no", "0", "0"]);
   }
 });
 
@@ -111,42 +110,17 @@ test("procedural export counts one to three practice attempts and rejects zero o
   assert.throws(()=>createProceduralCsv(rows,metadata),/PROCEDURAL_EXPORT_PRACTICE_INVALID/);
 });
 
-test("optional contact values export digits and leading zeros without mutating raw segments", () => {
-  const responses = [
-    {phone_number_1: "", phone_number_2: "", phone_number_3: "", phone_number: "", email_address: ""},
-    {phone_number_1: "010", phone_number_2: "0123", phone_number_3: "4567", phone_number: "01001234567", email_address: ""},
-    {phone_number_1: "", phone_number_2: "", phone_number_3: "", phone_number: "", email_address: "pilot@example.invalid"},
-    {phone_number_1: "000", phone_number_2: "0000", phone_number_3: "0000", phone_number: "00000000000", email_address: "pilot@example.invalid"}
-  ];
-  for (const condition of ["condition_1", "condition_2"]) for (const skip of [false,true]) for (const response of responses) {
+test("procedural export succeeds without a contact row and never adds contact columns", () => {
+  for (const condition of ["condition_1", "condition_2"]) for (const skip of [false,true]) {
     const {rows, metadata} = complete(condition, skip ? 0 : 1, skip);
-    rows.find(row => row.task === "contact_information").response = structuredClone(response);
     const before = structuredClone(rows);
+    assert(!rows.some(row => row.task === "contact_information"));
     const parsed = parseStudyCsv(createProceduralCsv(rows, metadata));
-    assert.deepEqual(parsed[0].slice(-2), ["phone_number", "email_address"]);
-    assert.deepEqual(parsed[1].slice(-2), [response.phone_number, response.email_address]);
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].length, 11);
+    assert(!parsed[0].some(field => ["phone_number", "email_address"].includes(field)));
+    assert.equal(parsed[1].length, parsed[0].length);
     assert.deepEqual(rows, before);
-  }
-});
-
-test("missing, duplicate or malformed contact rows fail instead of inventing blank responses", () => {
-  const mutations = [
-    (rows, contact) => rows.splice(rows.indexOf(contact), 1),
-    (rows, contact) => rows.splice(rows.indexOf(contact), 0, structuredClone(contact)),
-    (rows, contact) => { delete contact.response; },
-    (rows, contact) => { delete contact.response.phone_number; },
-    (rows, contact) => { delete contact.response.email_address; },
-    (rows, contact) => { contact.response.phone_number = 100; },
-    (rows, contact) => { contact.response.phone_number = "010-1234-5678"; },
-    (rows, contact) => { contact.response.phone_number = "0101234567"; },
-    (rows, contact) => { contact.response.phone_number = "010123456789"; },
-    (rows, contact) => { contact.response.phone_number = "O1012345678"; },
-    (rows, contact) => { contact.response.email_address = null; }
-  ];
-  for (const mutate of mutations) {
-    const {rows, metadata} = complete();
-    mutate(rows, rows.find(row => row.task === "contact_information"));
-    assert.throws(() => createProceduralCsv(rows, metadata), /PROCEDURAL_EXPORT_CONTACT_INVALID/);
   }
 });
 

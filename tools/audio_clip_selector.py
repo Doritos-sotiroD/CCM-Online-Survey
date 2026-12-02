@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import random
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -32,6 +33,9 @@ CLIP_COUNT = 500
 FILE_STEP = 9
 REJECTION_LIMIT = 5
 PROBE_TIMEOUT_SECONDS = 60
+SOURCE_READ_TIMEOUT_SECONDS = 600
+# Win32 FILE_ATTRIBUTE_RECALL_ON_OPEN and FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.
+SOURCE_RECALL_ATTRIBUTES = stat.FILE_ATTRIBUTE_OFFLINE | 0x00040000 | 0x00400000
 PROGRESS_VERSION = 2
 PROGRESS_FILE = "clip_selector_progress.json"
 METADATA_FILE = "metadata.csv"
@@ -74,10 +78,7 @@ def probe_timing(path, tools):
             "-show_entries", "stream=codec_name:format=start_time,duration", "-of", "json", str(path),
         ], timeout=PROBE_TIMEOUT_SECONDS))
     except subprocess.TimeoutExpired as exc:
-        raise SelectorError(
-            f"FFprobe timed out while reading {path}.\n"
-            "If OneDrive is still downloading the file, make it available locally and try again."
-        ) from exc
+        raise SelectorError(f"FFprobe timed out while checking the MP3 timing for {path}.") from exc
     streams = info.get("streams", [])
     if not streams or streams[0].get("codec_name") != "mp3":
         raise SelectorError(f"The file does not contain MP3 audio: {path}")
@@ -191,6 +192,29 @@ def check_source(directory, source):
     return path
 
 
+def read_source_audio(path):
+    # A sequential read requests every byte from OneDrive before FFmpeg seeks.
+    # Use a child process so a stalled download can be interrupted or timed out.
+    print(f"Preparing {path.name}. OneDrive will download it if needed...", flush=True)
+    read_script = (
+        "import sys\n"
+        "with open(sys.argv[1], 'rb') as audio:\n"
+        "    while audio.read(1024 * 1024):\n"
+        "        pass\n"
+    )
+    try:
+        checked_command([sys.executable, "-X", "utf8", "-c", read_script, str(path)],
+                        timeout=SOURCE_READ_TIMEOUT_SECONDS)
+    except (subprocess.TimeoutExpired, SelectorError) as exc:
+        detail = str(exc)
+        if isinstance(exc, subprocess.TimeoutExpired):
+            detail = f"The read did not finish within {SOURCE_READ_TIMEOUT_SECONDS // 60} minutes."
+        raise SelectorError(
+            f"Could not read the full source audio at {path}.\n{detail}\n"
+            "Check that OneDrive is running and connected, then rerun the selector to resume."
+        ) from exc
+
+
 def require_duration(source, seconds, tools):
     _, duration = probe_timing(source, tools)
     if duration < seconds:
@@ -201,20 +225,14 @@ def require_duration(source, seconds, tools):
     return duration
 
 
-def create_state(source_directory, seconds, tools, eligible_list, metadata_dir):
+def create_state(source_directory, seconds, eligible_list, metadata_dir):
     sources = []
     ordered = select_sources(source_directory, eligible_list, metadata_dir)
-    print(f"Checking durations of the {CLIP_COUNT} regular sources...", flush=True)
-    for ordinal, (path, work_id) in enumerate(ordered, 1):
+    for path, work_id in ordered:
         stat = path.stat()
-        duration = None
-        if ordinal % FILE_STEP == 0 and ordinal <= CLIP_COUNT * FILE_STEP:
-            duration = require_duration(path, seconds, tools)
-            if ordinal // FILE_STEP % 50 == 0:
-                print(f"  {ordinal // FILE_STEP}/{CLIP_COUNT} checked", flush=True)
         sources.append({
             "filename": path.name, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
-            "work_id": work_id, "duration_seconds": duration,
+            "work_id": work_id, "duration_seconds": None,
         })
     return {
         "version": PROGRESS_VERSION, "source_directory": str(source_directory),
@@ -245,7 +263,7 @@ def validate_state(state, source_directory):
     require(isinstance(sources, list) and len(sources) >= CLIP_COUNT * FILE_STEP)
     names = []
     work_ids = []
-    for ordinal, source in enumerate(sources, 1):
+    for source in sources:
         require(isinstance(source, dict))
         name = source.get("filename")
         require(isinstance(name, str) and Path(name).name == name and name.lower().endswith(".mp3"))
@@ -253,8 +271,9 @@ def validate_state(state, source_directory):
         require(type(source.get("mtime_ns")) is int)
         work_id = source.get("work_id")
         require(isinstance(work_id, str) and bool(work_id))
-        duration = source.get("duration_seconds")
-        if duration is not None or (ordinal % FILE_STEP == 0 and ordinal <= CLIP_COUNT * FILE_STEP):
+        require("duration_seconds" in source)
+        duration = source["duration_seconds"]
+        if duration is not None:
             require(finite_number(duration) and duration >= seconds)
         names.append(name.casefold())
         work_ids.append(work_id)
@@ -329,6 +348,7 @@ class Session:
         self.tools = tools
         self.source_directory = Path(state["source_directory"])
         self.candidate_path = output / CANDIDATE_FILE
+        self.prepared_source = None
 
     @property
     def index(self):
@@ -371,10 +391,6 @@ class Session:
 
     def choose_candidate(self):
         # Persist the random point before extraction so an abort retains it.
-        source = self.source
-        if source["duration_seconds"] is None:
-            path = check_source(self.source_directory, source)
-            source["duration_seconds"] = require_duration(path, self.state["clip_seconds"], self.tools)
         start = random.SystemRandom().uniform(0, self.max_start)
         self.state["candidate"] = {
             "start_seconds": start, "actual_start_seconds": None, "actual_seconds": None,
@@ -391,13 +407,22 @@ class Session:
         self.save()
 
     def ensure_candidate(self):
+        candidate = self.state["candidate"]
+        if candidate is not None and candidate["sha256"] is not None:
+            verify_clip(self.candidate_path, candidate)
+            return
+
+        record = self.source
+        source = check_source(self.source_directory, record)
+        if source != self.prepared_source or source.stat().st_file_attributes & SOURCE_RECALL_ATTRIBUTES:
+            read_source_audio(source)
+            check_source(self.source_directory, record)
+            self.prepared_source = source
+        if record["duration_seconds"] is None:
+            record["duration_seconds"] = require_duration(source, self.state["clip_seconds"], self.tools)
         if self.state["candidate"] is None:
             self.choose_candidate()
         candidate = self.state["candidate"]
-        if candidate["sha256"] is not None:
-            verify_clip(self.candidate_path, candidate)
-            return
-        source = check_source(self.source_directory, self.source)
         partial = self.output / PART_FILE
         # Only this tool's unfinished extraction is replaced; kept clips are untouched.
         partial.unlink(missing_ok=True)
@@ -597,7 +622,7 @@ def main(argv=None):
             else:
                 if any(p.name != LOCK_FILE for p in output.iterdir()):
                     raise SelectorError("Output folder contains files but no progress record. Use an empty folder for a new run.")
-                state = create_state(source_directory, prompt_duration(), tools, args.eligible_list, args.metadata_dir)
+                state = create_state(source_directory, prompt_duration(), args.eligible_list, args.metadata_dir)
                 save_progress(output, state)
             session = Session(output, state, tools)
             session.validate_files()

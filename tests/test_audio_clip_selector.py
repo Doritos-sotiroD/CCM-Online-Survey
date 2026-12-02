@@ -82,14 +82,51 @@ class SelectorTests(unittest.TestCase):
             with self.assertRaisesRegex(selector.SelectorError, "ambiguous work ID"):
                 selector.select_sources(self.source, eligible, self.root)
 
-    def test_duration_validation_does_not_skip_an_incompatible_source(self):
+    def test_new_run_does_not_read_source_audio_until_the_first_candidate(self):
         ordered = [(p, p.stem) for p in self.sources]
         with patch.object(selector, "select_sources", return_value=ordered), \
-                patch.object(selector, "probe_timing", side_effect=[(0, 20.0), (0, 4.0)]), \
-                contextlib.redirect_stdout(io.StringIO()):
+                patch.object(selector, "read_source_audio", side_effect=AssertionError("read at startup")), \
+                patch.object(selector, "probe_timing", side_effect=AssertionError("probed at startup")):
+            state = selector.create_state(self.source, 5.0, self.root / "eligible.csv", self.root)
+        selector.validate_state(state, self.source)
+        self.assertTrue(all(row["duration_seconds"] is None for row in state["sources"]))
+
+    def test_current_source_is_downloaded_before_its_duration_is_checked(self):
+        self.session.source["duration_seconds"] = None
+        events = []
+
+        def download(path):
+            events.append(("read", path))
+
+        def probe(path, tools):
+            events.append(("probe", path))
+            return 0, 4.0
+
+        with patch.object(selector, "read_source_audio", side_effect=download), \
+                patch.object(selector, "probe_timing", side_effect=probe):
             with self.assertRaisesRegex(selector.SelectorError, "No sources were skipped"):
-                selector.create_state(self.source, 5.0, self.tools, self.root / "eligible.csv", self.root)
-        self.assertFalse((self.output / selector.PROGRESS_FILE).exists())
+                self.session.ensure_candidate()
+        self.assertEqual(events, [("read", self.sources[8]), ("probe", self.sources[8])])
+        self.assertIsNone(self.session.state["candidate"])
+        self.assertEqual(self.session.index, 0)
+
+    def test_stalled_source_download_preserves_progress_and_pending_candidate(self):
+        self.ready_candidate()
+        self.session.keep()
+        self.session.reject()
+        self.session.choose_candidate()
+        progress = self.output / selector.PROGRESS_FILE
+        saved = progress.read_bytes()
+        timeout = subprocess.TimeoutExpired("source read", selector.SOURCE_READ_TIMEOUT_SECONDS)
+        with patch.object(selector, "checked_command", side_effect=timeout), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(selector.SelectorError, r"Could not read the full source audio.*source0018\.mp3"):
+                self.session.ensure_candidate()
+        self.assertEqual(progress.read_bytes(), saved)
+        resumed = self.reload()
+        self.assertEqual(resumed.index, 1)
+        self.assertEqual(resumed.state["rejections"], 1)
+        self.assertEqual(resumed.state["candidate"], self.state["candidate"])
 
     def test_random_range_and_pending_point_survive_restart(self):
         with patch.object(selector.random, "SystemRandom") as random_class:
@@ -172,6 +209,7 @@ class SelectorTests(unittest.TestCase):
 
     def test_failed_extraction_keeps_start_point_and_never_advances(self):
         with patch.object(selector.random, "SystemRandom") as random_class, \
+                patch.object(selector, "read_source_audio"), \
                 patch.object(selector, "checked_command", side_effect=selector.SelectorError("extract failed")):
             random_class.return_value.uniform.return_value = 3.5
             with self.assertRaisesRegex(selector.SelectorError, "extract failed"):

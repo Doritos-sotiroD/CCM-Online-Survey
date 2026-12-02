@@ -107,13 +107,6 @@ export function createProceduralCsv(rows, metadata) {
       !Number.isFinite(debrief.time_elapsed) || debrief.time_elapsed < 0) {
     throw new Error("PROCEDURAL_EXPORT_COMPLETION_INVALID");
   }
-  const contact = rows.filter(row => row.task === "contact_information");
-  if (contact.length !== 1 ||
-      typeof contact[0].response?.phone_number !== "string" ||
-      !/^(?:[0-9]{11})?$/.test(contact[0].response.phone_number) ||
-      typeof contact[0].response?.email_address !== "string") {
-    throw new Error("PROCEDURAL_EXPORT_CONTACT_INVALID");
-  }
   const instructions = rows.filter(row => row.task === "instructions");
   const practice = rows.filter(row => row.phase === "practice" && row.task === "practice_decision");
   const familiarity = rows.filter(row => row.phase === "practice" && row.task === "familiarity");
@@ -140,9 +133,7 @@ export function createProceduralCsv(rows, metadata) {
     eligibility_3: eligibility[0].response.eligibility_3,
     eligibility_4: eligibility[0].response.eligibility_4,
     instruction_duration_minutes: instructions.reduce((sum, row) => sum + row.rt, 0) / 60000,
-    practice_sessions_completed: practice.length,
-    phone_number: contact[0].response.phone_number,
-    email_address: contact[0].response.email_address
+    practice_sessions_completed: practice.length
   };
   return csv(Object.keys(record), [Object.values(record)]);
 }

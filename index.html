@@ -9,7 +9,7 @@
   <!-- Keep startup feedback independent of every external script and module. -->
   <script id="survey-startup-guard">
     const surveyStartup = (() => {
-      const language = "kor"; // "eng" or "kor"; shared by the entire survey.
+      const language = "eng"; // "eng" or "kor"; shared by the entire survey.
       document.documentElement.lang = language === "eng" ? "en" : "ko";
       function isDesktopBrowser() {
         const {userAgent, userAgentData, maxTouchPoints} = navigator;
@@ -148,43 +148,8 @@
       margin-bottom: 0;
     }
 
-    .experiment-introduction .introduction-privacy {
-      padding-left: 20px;
-    }
-
     .eligibility-questionnaire fieldset {
       border: 0;
-    }
-
-    .contact-information {
-      width: min(600px, calc(100vw - 40px));
-      font-size: 18px;
-      line-height: 1.6;
-    }
-
-    .contact-information .contact-description,
-    .contact-information .contact-fields {
-      text-align: left;
-    }
-
-    .contact-information input {
-      box-sizing: border-box;
-      width: 100%;
-      padding: 10px 12px;
-      border: 1px solid #aeb7c2;
-      border-radius: 5px;
-      font: inherit;
-    }
-
-    .contact-information .phone-number-fields {
-      display: grid;
-      grid-template-columns: minmax(0, 3fr) auto minmax(0, 4fr) auto minmax(0, 4fr);
-      align-items: center;
-      gap: 8px;
-    }
-
-    .contact-information .phone-number-fields input {
-      text-align: center;
     }
 
     /* jsPsych's button display rule otherwise overrides the hidden attribute. */
@@ -517,16 +482,18 @@
      2. EXPERIMENT CONFIGURATION
      ------------------------------------------------------------------ */
 
-  // Language for Condition 2, the second-session choice, GMSI, Big Five, and saving.
+  // Language for participant instructions, questionnaires, and saving.
   const lang = surveyStartup.language;
 
   const maxPracticeAttempts = 3;
+  const mainTrialCount = 30;
+  const requiredStimulusCount = maxPracticeAttempts + mainTrialCount;
   const experimentConfig = {
     // Assigned from DataPipe before instructions, practice, or main trials.
     condition: null,
 
     // TEMPORARY: keep consent/demographics, then go directly to questionnaires.
-    // Set false to run calibration, practice, and the normal listening sessions.
+    // Set false to run calibration, practice, and the main listening session.
     skipSessionsForVerification: false,
 
     // Sample numbers 1–200; each maps to its number multiplied by 20.
@@ -535,22 +502,20 @@
     stimulusFirstNumber: 20,
     stimulusNumberStep: 20,
 
-    // Filled once at startup with disjoint batches of 3, 30, and 30.
+    // Filled once at startup with disjoint practice and main-session batches.
     practiceAudioFiles: [],
     audioFiles: [],
-    secondSessionAudioFiles: [],
     calibrationAudioFile: "audio/calibration.mp3"
   };
 
   let completedSessions = 0;
-  let continueToSecondSession = false;
   const stimulusWorkIds = new Map();
   let bigFiveDataset;
   let gmsiDataset;
   let emotionVocabulary;
 
   // Change this when you revise the experiment.
-  const experimentVersion = "ccm_draft_10";
+  const experimentVersion = "ccm_draft_11";
 
   const dataSavingConfig = {
     // This public experiment ID is not an OSF credential.
@@ -652,16 +617,15 @@
         stimulusWorkIds.set(audioFile, workId);
       }
 
-      const selectedNumbers = jsPsych.randomization.sampleWithoutReplacement(pool, maxPracticeAttempts + 60);
-      if (selectedNumbers.length !== maxPracticeAttempts + 60 ||
+      const selectedNumbers = jsPsych.randomization.sampleWithoutReplacement(pool, requiredStimulusCount);
+      if (selectedNumbers.length !== requiredStimulusCount ||
           new Set(selectedNumbers).size !== selectedNumbers.length ||
           selectedNumbers.some(number => !pool.includes(number))) {
         throw new Error("STIMULUS_SELECTION_INVALID");
       }
       const selected = selectedNumbers.map(audioFileForNumber);
       experimentConfig.practiceAudioFiles = selected.slice(0, maxPracticeAttempts);
-      experimentConfig.audioFiles = selected.slice(maxPracticeAttempts, maxPracticeAttempts + 30);
-      experimentConfig.secondSessionAudioFiles = selected.slice(maxPracticeAttempts + 30);
+      experimentConfig.audioFiles = selected.slice(maxPracticeAttempts);
       jsPsych.data.addProperties({
         stimulus_pool_size: experimentConfig.stimulusPoolSize,
         stimulus_first_number: experimentConfig.stimulusFirstNumber
@@ -778,14 +742,12 @@
         consentPreamble: `
         <div class="introduction-card">
           <h1>Music and Emotion Experiment</h1>
-          <p>Hello! Thank you for your interest in this experiment. In this experiment, you will listen to short music clips and report the emotions you feel.</p>
-          <p>This is a pilot experiment, and its results will not be used for research.</p>
-          <p>The personal information collected in this experiment is listed below and will be used only for research purposes.</p>
-          <div class="introduction-privacy">
-            <p>The personal information collected and used includes age, gender, education level, survey responses, and the email address and telephone number used to verify and contact participants.</p>
-            <p>Personal information is collected and used to verify eligibility for the study, examine how individual characteristics and various musical variables affect the emotions experienced while listening to music, and conduct the prize draw and distribute prizes.</p>
-          </div>
-          <p>By clicking [Next], you agree to the collection and use of the personal information described above and proceed with the experiment.<br>If you do not agree, please exit the experiment.</p>
+          <p>Thank you for your interest in this study at KAIST. Before you decide whether to participate, please read the information below.</p>
+          <p>You will listen to short music clips and report the emotions you feel. Your responses will help us understand what emotions people experience while listening to music and how those experiences vary with individual characteristics. You will need headphones or earphones. The listening session is expected to take 30–40 minutes.</p>
+          <p>We will ask for your age, gender, and level of education. We will also ask eligibility questions about hearing, hand movement, and neurological or psychiatric conditions. In addition to your responses to the music clips, we will ask about your personality and musical experience.</p>
+          <p>The information you provide will be used to assess eligibility and for research analysis and will not be used for any other purposes.</p>
+          <p>Participation is voluntary. You can stop before submitting your responses by closing this page. If you have questions about the study, please contact Hyeonyong Lee at ben701@kaist.ac.kr.</p>
+          <p>If you agree to participate and to the collection and use of the information described above, click [Next]. If you do not agree, please close this page.</p>
         </div>
       `,
         consentButtonLabel: "Next",
@@ -862,15 +824,12 @@
         consentPreamble: `
         <div class="introduction-card">
           <h1>음악 감정 평가 실험 안내</h1>
-          <p>안녕하세요! 실험에 관심 가져 주셔서 감사합니다. 본 실험은 짧은 음악 클립을 듣고 느껴지는 감정을 평가하는 실험입니다.</p>
-          <p>본 실험은 파일럿 단계의 실험으로, 실험 결과는 연구에 사용되지 않습니다.</p>
-          <p>본 실험에서 수집되는 개인정보는 다음과 같으며, 연구 이외의 목적으로 사용되지 않습니다.</p>
-          <div class="introduction-privacy">
-            <p><strong>수집․이용하려는 개인정보의 항목</strong> : 나이, 성별, 학력, 설문 응답 데이터, 참여자 확인 및 연락에 사용하는 이메일과 전화번호</p>
-            <p><strong>개인정보의 수집 이용 목적</strong> : 연구 참여 자격 확인, 개인별 특성이 및 음악의 다양한 변수들이 음악을 듣고 느끼는 감정에 미치는 영향 검증, 경품 추첨 및 증정</p>
-          </div>
-          <p>[다음]을 누르시면 위 개인정보의 수집 및 활용에 동의하는 것으로 간주하고 실험을 진행합니다.<br>
-          동의하지 않으실 경우 실험을 종료해주시면 됩니다.</p>
+          <p>KAIST에서 진행하는 이 연구에 관심을 가져 주셔서 감사합니다. 참여 여부를 결정하시기 전에 아래 안내를 읽어 주세요.</p>
+          <p>짧은 음악 클립을 듣고 그때 느낀 감정을 응답해 주세요. 여러분의 응답을 바탕으로 사람들이 음악을 들을 때 어떤 감정을 느끼는지, 그리고 그 감정이 개인의 특성에 따라 어떻게 달라지는지 살펴보고자 합니다. 참여하려면 헤드폰이나 이어폰이 필요합니다. 음악 청취 세션은 약 30~40분이 걸립니다.</p>
+          <p>나이, 성별, 최종 학력을 묻습니다. 연구 참여 자격을 확인하기 위해 청력, 손 움직임, 신경계 또는 정신건강 관련 질환 여부에 대해서도 질문합니다. 음악 클립에 대한 응답 외에 성격과 음악 경험에 관한 질문도 드립니다.</p>
+          <p>제공하신 정보는 연구 참여 자격 확인과 연구 분석에만 사용됩니다.</p>
+          <p>연구 참여는 자발적입니다. 응답을 제출하기 전에는 언제든지 이 페이지를 닫아 참여를 중단할 수 있습니다. 연구에 대해 궁금한 점이 있으시면 연구자 이현용(<a href="mailto:ben701@kaist.ac.kr"><strong>ben701@kaist.ac.kr</strong></a>)에게 문의해 주세요.</p>
+          <p>연구 참여와 위에 안내된 정보의 수집 및 이용에 동의하시면 <strong>[다음]</strong>을 눌러 주세요. 동의하지 않으시면 이 페이지를 닫아 주세요.</p>
         </div>
       `,
         consentButtonLabel: "다음",
@@ -1241,8 +1200,7 @@
     if (!Array.isArray(practiceFiles) || practiceFiles.length !== maxPracticeAttempts ||
         new Set(practiceFiles).size !== maxPracticeAttempts ||
         practiceFiles.some(audioFile => !stimulusWorkIds.has(audioFile) ||
-          experimentConfig.audioFiles.includes(audioFile) ||
-          experimentConfig.secondSessionAudioFiles.includes(audioFile))) {
+          experimentConfig.audioFiles.includes(audioFile))) {
       throw new Error("PRACTICE_STIMULI_INVALID");
     }
 
@@ -1312,7 +1270,7 @@
         `
             <h2>Experiment Instructions</h2>
             <p>In this experiment, you will listen to five-second music clips and report the emotions you feel.</p>
-            <p>You may complete up to two sessions of 30 trials each. Each session is expected to take 30–40 minutes.</p>
+            <p>You will complete one listening session of ${mainTrialCount} trials. The session is expected to take 30–40 minutes.</p>
             <p>There are no right or wrong answers. Please answer honestly based on how you feel.</p>
           `,
 
@@ -1330,7 +1288,7 @@
         `
             <h2>실험 안내</h2>
             <p>본 실험은 5초 길이의 음악을 듣고 느껴지는 감정을 답하는 실험입니다.</p>
-            <p>30개의 시행으로 이루어진 세션을 최대 2회 수행할 수 있으며, 세션당 예상 소요 시간은 30~40분입니다.</p>
+            <p>${mainTrialCount}개의 시행으로 이루어진 듣기 세션을 1회 진행합니다. 예상 소요 시간은 30~40분입니다.</p>
             <p>정답은 없으니 느낀대로 솔직하게 답해주세요.</p>
           `,
 
@@ -1450,14 +1408,14 @@
   }
 
   function showTrialCounter(trialNumber, anchorSelector) {
-    if (!Number.isInteger(trialNumber) || trialNumber < 1 || trialNumber > 30) {
+    if (!Number.isInteger(trialNumber) || trialNumber < 1 || trialNumber > mainTrialCount) {
       throw new Error("TRIAL_COUNTER_INVALID");
     }
     const anchor = jsPsych.getDisplayElement().querySelector(anchorSelector);
     if (!anchor) throw new Error("TRIAL_COUNTER_BUTTON_MISSING");
     const counter = document.createElement("div");
     counter.className = "trial-counter";
-    counter.textContent = `${trialNumber}/30`;
+    counter.textContent = `${trialNumber}/${mainTrialCount}`;
     anchor.before(counter);
   }
 
@@ -1601,7 +1559,7 @@
           </div>
         `,
         collectFamiliarityPrompt: "How familiar was the music you just heard?",
-        collectFamiliarityLabels: ["Not at all familiar", "", "", "", "", "", "", "", "Very familiar"],
+        collectFamiliarityLabels: ["Not at all familiar", "", "", "", "Neutral", "", "", "", "Very familiar"],
         collectFamiliarityButtonLabel: "Next"
       },
       kor: {
@@ -1679,7 +1637,7 @@
             "",
             "",
             "",
-            "",
+            "중립",
             "",
             "",
             "",
@@ -2168,7 +2126,7 @@
 
       // Repeat the configured clips to make 30 complete main trials.
       timeline_variables: phase === "main"
-        ? Array.from({ length: 30 }, (_, index) =>
+        ? Array.from({ length: mainTrialCount }, (_, index) =>
           condition1Stimuli[index % condition1Stimuli.length])
         : condition1Stimuli,
 
@@ -2195,7 +2153,7 @@
     const text = {
       eng: {
         settingsPrompt: "How familiar was the music you just heard?",
-        settingsLabels: ["1<br>Not at all familiar", "2", "3", "4", "5", "6", "7", "8", "9<br>Very familiar"],
+        settingsLabels: ["1<br>Not at all familiar", "2", "3", "4", "5<br>Neutral", "6", "7", "8", "9<br>Very familiar"],
         settingsLoading: "<p>Loading music files.</p>",
         settingsLoadError: "<p>The music files could not be loaded.</p>",
         settingsListening: "<p>Please listen carefully to the music.</p>",
@@ -2207,7 +2165,7 @@
         settingsPrompt: "방금 들은 음악이 얼마나 친숙했나요?",
         settingsLabels: [
           "1<br>전혀 친숙하지 않음", "2", "3", "4",
-          "5", "6", "7", "8", "9<br>매우 친숙함"
+          "5<br>중립", "6", "7", "8", "9<br>매우 친숙함"
         ],
         settingsLoading: "<p>음악 파일을 불러오고 있습니다.</p>",
         settingsLoadError: "<p>음악 파일을 불러오지 못했습니다.</p>",
@@ -2613,7 +2571,7 @@
     // Each excerpt gets separate trial objects and matching identifiers.
     const trials = [preload];
 
-    const trialCount = phase === "main" ? 30 : orderedStimuli.length;
+    const trialCount = phase === "main" ? mainTrialCount : orderedStimuli.length;
     for (let index = 0; index < trialCount; index++) {
       const stimulus = orderedStimuli[index % orderedStimuli.length];
       const metadata = {
@@ -2687,7 +2645,7 @@
     }
 
     if (!Number.isSafeInteger(experimentConfig.stimulusPoolSize) ||
-        experimentConfig.stimulusPoolSize < maxPracticeAttempts + 60 ||
+        experimentConfig.stimulusPoolSize < requiredStimulusCount ||
         !Number.isSafeInteger(experimentConfig.stimulusFirstNumber) ||
         experimentConfig.stimulusFirstNumber < 0 ||
         !Number.isSafeInteger(experimentConfig.stimulusNumberStep) ||
@@ -2698,58 +2656,17 @@
     }
   }
 
-  function buildMainSession(sessionNumber, audioFiles) {
+  function buildMainSession(audioFiles) {
     const buildTrials = experimentConfig.condition === "condition_1"
       ? buildCondition1Trials
       : buildCondition2Trials;
 
     return {
       timeline: buildTrials({ audioFiles, phase: "main" }),
-      data: { session_number: sessionNumber },
+      data: { session_number: 1 },
       on_timeline_finish: function () {
-        completedSessions += 1;
+        completedSessions = 1;
         jsPsych.data.addProperties({ sessions_completed: completedSessions });
-      }
-    };
-  }
-
-  function buildSecondSessionChoice() {
-    const text = {
-      eng: {
-        stimulus: `
-          <p>You have finished the first session.<br>
-          Would you like to do a second session?</p>
-          <p>If you choose <strong>'Yes'</strong>, you will repeat another 30 trials, and will be rewarded accordingly</p>
-          <p>If you choose <strong>'No'</strong>, the experiment will end after a short survey</p>
-        `,
-        choices: ["Yes", "No"]
-      },
-      kor: {
-        stimulus: `
-          <p>첫번째 세션을 마치셨습니다.<br>
-          두번째 세션을 진행하시겠습니까?</p>
-          <p><strong>'아니오'</strong>를 선택하신다면 짧은 설문 후 실험이 종료됩니다</p>
-          <p><strong>'예'</strong>를 선택하신다면 지금 진행한 30번의 시행을 한번 더 반복하며, 보수가 추가적으로 지급됩니다</p>
-        `,
-        choices: ["예", "아니오"]
-      }
-    }[lang];
-
-    return {
-      type: jsPsychHtmlButtonResponse,
-      stimulus: text.stimulus,
-      choices: text.choices,
-      data: {
-        task: "second_session_choice",
-        phase: "session_choice",
-        condition: experimentConfig.condition
-      },
-      on_finish: function (data) {
-        if (![0, 1].includes(data.response)) {
-          throw new Error("SECOND_SESSION_RESPONSE_INVALID");
-        }
-        continueToSecondSession = data.response === 0;
-        data.continue_to_second_session = continueToSecondSession;
       }
     };
   }
@@ -2772,6 +2689,7 @@
             <option value="" disabled selected>Please select</option>
             <option value="male">Male</option>
             <option value="female">Female</option>
+            <option value="other">Other</option>
           </select>
         </p>
 
@@ -2814,6 +2732,7 @@
             <option value="" disabled selected>선택해 주세요</option>
             <option value="male">남성</option>
             <option value="female">여성</option>
+            <option value="other">기타</option>
           </select>
         </p>
 
@@ -2901,128 +2820,6 @@
     ];
   }
 
-
-  function buildContactInformation() {
-    const text = {
-      eng: {
-        contactInformationPreamble: `
-        <h2>Contact Information</h2>
-        <div class="contact-description">
-          <p>We collect the contact details below to award coffee gift vouchers to selected pilot participants through a prize draw.</p>
-          <p>Providing contact information is optional. You may leave these fields blank if you prefer.</p>
-        </div>
-      `,
-        contactInformationHtml: `
-        <div class="contact-fields">
-          <p>
-            <label for="participant-phone-number">Telephone number (optional)</label><br>
-            <small id="participant-phone-format">Please enter your telephone number in the format 000-0000-0000.</small>
-            <span class="phone-number-fields">
-              <input id="participant-phone-number" name="phone_number_1" type="tel" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" placeholder="000" aria-label="First 3 digits of telephone number" aria-describedby="participant-phone-format">
-              <span aria-hidden="true">-</span>
-              <input id="participant-phone-number-2" name="phone_number_2" type="tel" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000" aria-label="Middle 4 digits of telephone number" aria-describedby="participant-phone-format">
-              <span aria-hidden="true">-</span>
-              <input id="participant-phone-number-3" name="phone_number_3" type="tel" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000" aria-label="Last 4 digits of telephone number" aria-describedby="participant-phone-format">
-            </span>
-          </p>
-          <p>
-            <label for="participant-email-address">Email address (optional)</label><br>
-            <input id="participant-email-address" name="email_address" type="email">
-          </p>
-        </div>
-      `,
-        contactInformationButtonLabel: "Next"
-      },
-      kor: {
-        contactInformationPreamble: `
-        <h2>연락처 정보</h2>
-        <div class="contact-description">
-          <p>파일럿 실험에 참여한 분들을 대상으로 커피 기프티콘을 추첨하여 전달드리기 위해 다음의 연락처를 수집합니다.</p>
-          <p>연락처 정보 입력은 선택사항이며, 원하지 않는 분들은 입력하지 않으셔도 괜찮습니다.</p>
-        </div>
-      `,
-        contactInformationHtml: `
-        <div class="contact-fields">
-          <p>
-            <label for="participant-phone-number">전화번호 (선택)</label><br>
-            <small id="participant-phone-format">000-0000-0000 형식으로 입력해 주세요.</small>
-            <span class="phone-number-fields">
-              <input id="participant-phone-number" name="phone_number_1" type="tel" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" placeholder="000" aria-label="전화번호 앞 3자리" aria-describedby="participant-phone-format">
-              <span aria-hidden="true">-</span>
-              <input id="participant-phone-number-2" name="phone_number_2" type="tel" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000" aria-label="전화번호 가운데 4자리" aria-describedby="participant-phone-format">
-              <span aria-hidden="true">-</span>
-              <input id="participant-phone-number-3" name="phone_number_3" type="tel" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000" aria-label="전화번호 마지막 4자리" aria-describedby="participant-phone-format">
-            </span>
-          </p>
-          <p>
-            <label for="participant-email-address">이메일 주소 (선택)</label><br>
-            <input id="participant-email-address" name="email_address" type="email">
-          </p>
-        </div>
-      `,
-        contactInformationButtonLabel: "다음"
-      }
-    }[lang];
-
-    const contactInformation = {
-      type: jsPsychSurveyHtmlForm,
-      css_classes: ["contact-information"],
-
-      preamble: text.contactInformationPreamble,
-
-      html: text.contactInformationHtml,
-
-      button_label: text.contactInformationButtonLabel,
-      dataAsArray: false,
-      autocomplete: false,
-
-      data: {
-        task: "contact_information",
-        phase: "questionnaire",
-        condition: experimentConfig.condition
-      },
-
-      on_load: function () {
-        const display = jsPsych.getDisplayElement();
-        const phoneFields = [
-          display.querySelector("#participant-phone-number"),
-          display.querySelector("#participant-phone-number-2"),
-          display.querySelector("#participant-phone-number-3")
-        ];
-        const focusOrder = [...phoneFields, display.querySelector("#participant-email-address")];
-
-        phoneFields.forEach((field, index) => {
-          field.addEventListener("input", function (event) {
-            if (event.isComposing) return;
-
-            const digits = field.value.replace(/[^0-9]/g, "").slice(0, field.maxLength);
-            if (field.value !== digits) field.value = digits;
-
-            const phoneStarted = phoneFields.some(input => input.value !== "");
-            phoneFields.forEach(input => { input.required = phoneStarted; });
-
-            if (field.value.length === field.maxLength && !event.inputType?.startsWith("delete")) {
-              focusOrder[index + 1].focus();
-            }
-          });
-        });
-      },
-
-      on_finish: function (data) {
-        const lengths = [3, 4, 4];
-        const parts = lengths.map((_, index) => data.response?.[`phone_number_${index + 1}`]);
-        if (parts.some(part => typeof part !== "string") ||
-            (parts.some(part => part !== "") &&
-             parts.some((part, index) => !new RegExp(`^[0-9]{${lengths[index]}}$`).test(part)))) {
-          throw new Error("CONTACT_PHONE_INVALID");
-        }
-        // Retain the raw segments and the existing combined export field.
-        data.response.phone_number = parts.join("");
-      }
-    };
-
-    return [contactInformation];
-  }
 
   function buildDebrief() {
     const text = {
@@ -3455,20 +3252,12 @@
         timeline.push(
           ...buildHeadphoneCheckAndCalibration(),
           ...buildIntroductionAndPractice(),
-          buildMainSession(1, experimentConfig.audioFiles),
-          buildSecondSessionChoice(),
-          {
-            timeline: [buildMainSession(2, experimentConfig.secondSessionAudioFiles)],
-            conditional_function: function () {
-              return continueToSecondSession;
-            }
-          }
+          buildMainSession(experimentConfig.audioFiles)
         );
       }
 
       timeline.push(
         ...buildParticipantQuestionnaires(),
-        ...buildContactInformation(),
         ...buildDebrief()
       );
 

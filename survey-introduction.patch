@@ -1,0 +1,91 @@
+--- a/index.html
++++ b/index.html
+@@ -146,10 +146,6 @@
+ 
+     .experiment-introduction .introduction-card > p:last-child {
+       margin-bottom: 0;
+-    }
+-
+-    .experiment-introduction .introduction-privacy {
+-      padding-left: 20px;
+     }
+ 
+     .eligibility-questionnaire fieldset {
+@@ -778,14 +774,12 @@
+         consentPreamble: `
+         <div class="introduction-card">
+           <h1>Music and Emotion Experiment</h1>
+-          <p>Hello! Thank you for your interest in this experiment. In this experiment, you will listen to short music clips and report the emotions you feel.</p>
+-          <p>This is a pilot experiment, and its results will not be used for research.</p>
+-          <p>The personal information collected in this experiment is listed below and will be used only for research purposes.</p>
+-          <div class="introduction-privacy">
+-            <p>The personal information collected and used includes age, gender, education level, survey responses, and the email address and telephone number used to verify and contact participants.</p>
+-            <p>Personal information is collected and used to verify eligibility for the study, examine how individual characteristics and various musical variables affect the emotions experienced while listening to music, and conduct the prize draw and distribute prizes.</p>
+-          </div>
+-          <p>By clicking [Next], you agree to the collection and use of the personal information described above and proceed with the experiment.<br>If you do not agree, please exit the experiment.</p>
++          <p>Thank you for your interest in this study at KAIST. Before you decide whether to participate, please read the information below.</p>
++          <p>You will listen to short music clips and report the emotions you feel. Your responses will help us understand what emotions people experience while listening to music and how those experiences vary with individual characteristics. You will need headphones or earphones. The listening session is expected to take 30–40 minutes.</p>
++          <p>We will ask for your age, gender, and level of education. We will also ask eligibility questions about hearing, hand movement, and neurological or psychiatric conditions. In addition to your responses to the music clips, we will ask about your personality and musical experience.</p>
++          <p>The information you provide will be used to assess eligibility and for research analysis and will not be used for any other purposes.</p>
++          <p>Participation is voluntary. You can stop before submitting your responses by closing this page. If you have questions about the study, please contact Hyeonyong Lee at ben701@kaist.ac.kr.</p>
++          <p>If you agree to participate and to the collection and use of the information described above, click [Next]. If you do not agree, please close this page.</p>
+         </div>
+       `,
+         consentButtonLabel: "Next",
+@@ -862,15 +856,12 @@
+         consentPreamble: `
+         <div class="introduction-card">
+           <h1>음악 감정 평가 실험 안내</h1>
+-          <p>안녕하세요! 실험에 관심 가져 주셔서 감사합니다. 본 실험은 짧은 음악 클립을 듣고 느껴지는 감정을 평가하는 실험입니다.</p>
+-          <p>본 실험은 파일럿 단계의 실험으로, 실험 결과는 연구에 사용되지 않습니다.</p>
+-          <p>본 실험에서 수집되는 개인정보는 다음과 같으며, 연구 이외의 목적으로 사용되지 않습니다.</p>
+-          <div class="introduction-privacy">
+-            <p><strong>수집․이용하려는 개인정보의 항목</strong> : 나이, 성별, 학력, 설문 응답 데이터, 참여자 확인 및 연락에 사용하는 이메일과 전화번호</p>
+-            <p><strong>개인정보의 수집 이용 목적</strong> : 연구 참여 자격 확인, 개인별 특성이 및 음악의 다양한 변수들이 음악을 듣고 느끼는 감정에 미치는 영향 검증, 경품 추첨 및 증정</p>
+-          </div>
+-          <p>[다음]을 누르시면 위 개인정보의 수집 및 활용에 동의하는 것으로 간주하고 실험을 진행합니다.<br>
+-          동의하지 않으실 경우 실험을 종료해주시면 됩니다.</p>
++          <p>KAIST에서 진행하는 이 연구에 관심을 가져 주셔서 감사합니다. 참여 여부를 결정하시기 전에 아래 안내를 읽어 주세요.</p>
++          <p>짧은 음악 클립을 듣고 그때 느낀 감정을 응답해 주세요. 여러분의 응답을 바탕으로 사람들이 음악을 들을 때 어떤 감정을 느끼는지, 그리고 그 감정이 개인의 특성에 따라 어떻게 달라지는지 살펴보고자 합니다. 참여하려면 헤드폰이나 이어폰이 필요합니다. 음악 청취 세션은 약 30~40분이 걸립니다.</p>
++          <p>나이, 성별, 최종 학력을 묻습니다. 연구 참여 자격을 확인하기 위해 청력, 손 움직임, 신경계 또는 정신건강 관련 질환 여부에 대해서도 질문합니다. 음악 클립에 대한 응답 외에 성격과 음악 경험에 관한 질문도 드립니다.</p>
++          <p>제공하신 정보는 연구 참여 자격 확인과 연구 분석에만 사용됩니다.</p>
++          <p>연구 참여는 자발적입니다. 응답을 제출하기 전에는 언제든지 이 페이지를 닫아 참여를 중단할 수 있습니다. 연구에 대해 궁금한 점이 있으시면 연구자 이현용(<a href="mailto:ben701@kaist.ac.kr"><strong>ben701@kaist.ac.kr</strong></a>)에게 문의해 주세요.</p>
++          <p>연구 참여와 위에 안내된 정보의 수집 및 이용에 동의하시면 <strong>[다음]</strong>을 눌러 주세요. 동의하지 않으시면 이 페이지를 닫아 주세요.</p>
+         </div>
+       `,
+         consentButtonLabel: "다음",
+--- a/tests/experiment.mjs
++++ b/tests/experiment.mjs
+@@ -1458,8 +1458,8 @@
+ 
+ // Includes the approved five GMSI Emotion additions and 12/11 pagination.
+ const approvedKoreanScreenHashes = {
+-  "0": "8a473fb5de16cecda7160afddbf170268633be669d1415d3a30e0a6cba5d6944",
+-  "1": "cd2ee63aa400edc9dc290096194c40cc5a00d6fd55137a72bd3fb231e2a19893"
++  "0": "d759516b0cb984b5d6fd44ad08702f74fb354ab442ec4021d087ed32fadbbf91",
++  "1": "3855eb8ee5310473a5b91f6d607819d8310580b7625781eb872a190a4aaf9f71"
+ };
+ 
+ const approvedEnglishTranslations = [
+@@ -1471,15 +1471,12 @@
+   "Please enable JavaScript to start the experiment.",
+   "Progress",
+   "Music and Emotion Experiment",
+-  "Hello!",
+-  "Thank you for your interest in this experiment.",
+-  "In this experiment, you will listen to short music clips and report the emotions you feel.",
+-  "This is a pilot experiment, and its results will not be used for research.",
+-  "The personal information collected in this experiment is listed below and will be used only for research purposes.",
+-  "The personal information collected and used includes age, gender, education level, survey responses, and the email address and telephone number used to verify and contact participants.",
+-  "Personal information is collected and used to verify eligibility for the study, examine how individual characteristics and various musical variables affect the emotions experienced while listening to music, and conduct the prize draw and distribute prizes.",
+-  "By clicking [Next], you agree to the collection and use of the personal information described above and proceed with the experiment.",
+-  "If you do not agree, please exit the experiment.",
++  "Thank you for your interest in this study at KAIST. Before you decide whether to participate, please read the information below.",
++  "You will listen to short music clips and report the emotions you feel. Your responses will help us understand what emotions people experience while listening to music and how those experiences vary with individual characteristics. You will need headphones or earphones. The listening session is expected to take 30–40 minutes.",
++  "We will ask for your age, gender, and level of education. We will also ask eligibility questions about hearing, hand movement, and neurological or psychiatric conditions. In addition to your responses to the music clips, we will ask about your personality and musical experience.",
++  "The information you provide will be used to assess eligibility and for research analysis and will not be used for any other purposes.",
++  "Participation is voluntary. You can stop before submitting your responses by closing this page. If you have questions about the study, please contact Hyeonyong Lee at ben701@kaist.ac.kr.",
++  "If you agree to participate and to the collection and use of the information described above, click [Next]. If you do not agree, please close this page.",
+   "Next",
+   "Study Eligibility Questionnaire",
+   "1. Are you between 20 and 64 years old, inclusive?",

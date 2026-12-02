@@ -19,7 +19,7 @@ On an eligible computer, the page immediately displays `실험이 로딩중입�
 experiment is being loaded`, selected by `language` in the early
 `survey-startup-guard` script in `index.html`. This is the single language setting
 used by the rest of the application. All experiment instructions, practice screens,
-emotion-response and familiarity pages, form labels, dynamic controls, contact
+emotion-response and familiarity pages, form labels, dynamic controls, researcher contact
 details, debrief and submission messages follow this setting. `kor` selects the
 current Korean text and `eng` selects the English wording reviewed by the study owner
 on December 1, 2026. The local-file guidance also uses the same setting, and the
@@ -50,15 +50,15 @@ synthetic survey against production storage.
 ## Workflow and verification toggle
 
 Both conditions follow consent, eligibility, demographics, headphone/calibration
-checks, instructions/practice, session 1, the optional session 2, musical
-sophistication, Big Five, and debrief. Big Five runs once after the listening
-sessions, whether the participant accepts or declines session 2.
+checks, instructions/practice, and one required 30-trial listening session.
+After the final familiarity response, participants go directly to Gold-MSI
+(musical sophistication), followed by Big Five, debrief, and submission.
+Participant telephone numbers and email addresses are not collected.
 
 During main trials, the emotion and familiarity pages show the same current
 clip number (`1/30` through `30/30`) centered immediately above the submission
-button. Numbering follows presentation order and restarts at `1/30` for session
-2, without displaying a session label. Listening screens, practice, and
-questionnaires do not show this counter. Saved data fields are unchanged.
+button. Numbering follows presentation order. The counter appears only on
+main-session emotion and familiarity pages.
 
 Both emotion response formats include a one-use `다시 듣기` / `Listen Again` button in practice
 and main trials. It appears beside the submission button in both response
@@ -68,18 +68,14 @@ Submitting cancels a pending replay or stops playback before familiarity.
 Each new trial gets a fresh replay button; response timing continues from the
 original excerpt's end, and saved fields are unchanged.
 
-`experimentConfig.skipSessionsForVerification` in `index.html` replaces the
-old first-session-only toggle. It is currently `false`, enabling the normal
-listening workflow. When set to `true`, after consent, eligibility,
-and demographics, participants go directly to musical sophistication and Big
-Five. Calibration, practice, both listening sessions, the second-session choice,
-audio preloads, and stimulus-metadata fetching are skipped. The normal DataPipe
-condition assignment still occurs. These runs have `sessions_completed: 0` and
-`verification_skip_sessions: true` in the saved data.
-
-Set the toggle to `false` to run the normal listening workflow. The marker is then
-`false`, and only completed listening sessions contribute to the session count.
-This developer setting is not a participant-facing option.
+`experimentConfig.skipSessionsForVerification` in `index.html` is a developer
+setting. Its default value of `false` enables the normal listening workflow.
+When set to `true`, participants go directly from consent, eligibility, and
+demographics to Gold-MSI and Big Five. They skip calibration, practice, the
+listening session, audio preloads, and stimulus-metadata fetching. The normal
+DataPipe condition assignment still occurs. These runs save
+`sessions_completed: 0` and `verification_skip_sessions: true`. Normal runs
+save `sessions_completed: 1` after the main session completes.
 
 ## Stimulus selection
 
@@ -88,18 +84,18 @@ eligible numbered clips (currently 200). `stimulusFirstNumber` controls the
 starting filename number (20), and `stimulusNumberStep` controls the interval
 between clip numbers (20). The eligible files are therefore `audio/0020.mp3`,
 `audio/0040.mp3`, ..., `audio/4000.mp3`. The pool must contain at least
-63 clips, use a positive integer interval, and exclude calibration audio.
+33 clips, use a positive integer interval, and exclude calibration audio.
 
 In the normal workflow, startup loads `data/metadata.csv`, validates each configured
-clip's `clip_filename` / `work_id` mapping, and samples 63 distinct integers from
+clip's `clip_filename` / `work_id` mapping, and samples 33 distinct integers from
 1 through 200 without replacement. With the current configuration, each sampled
 number is multiplied by 20 and padded to four digits to form its clip filename
 (1 → `0020.mp3`, 50 → `1000.mp3`, 200 → `4000.mp3`).
-The first 3 are reserved for practice, the next 30 form session 1,
-and the final 30 form optional session 2. Practice preloads its three clips once;
-each main session preloads only its own batch. Selection is independent
-across participants. Main listening, emotion, and familiarity rows retain
-`work_id`; shared rows record `stimulus_pool_size` and `stimulus_first_number`.
+The first 3 are reserved for practice and the next 30 form the main session.
+Practice preloads its three clips once. The main session preloads its 30 clips.
+Selection is independent across participants. Main listening, emotion, and
+familiarity rows record `work_id` and `session_number: 1`. Shared rows record
+`stimulus_pool_size` and `stimulus_first_number`.
 Missing/invalid metadata or audio stops the affected workflow.
 
 Participants complete one practice attempt and may choose up to two additional
@@ -107,7 +103,7 @@ attempts, each using the next reserved clip with the assigned condition's emotio
 and familiarity responses. They may enter the main experiment after attempt 1
 or 2. After attempt 3, the repeat button is disabled and only the main-experiment
 button is available. The instructions explain this limit. Unused practice clips
-stay excluded from both main sessions. `audio/practice.mp3` is no longer used.
+stay excluded from the main session. `audio/practice.mp3` is no longer used.
 
 ## Questionnaires
 
@@ -155,7 +151,8 @@ one snapshot before sending any request:
   items, and results.
 - `CCM_<experiment_version>_<session_id>.csv`: experiment results only, with
   one row per completed music trial in actual presentation order. It contains
-  30 rows after one session or 60 after two, excluding practice and questionnaires.
+  30 data rows after a normal run. The exporter also supports historical
+  two-session runs with 60 rows.
 - `CCM_<experiment_version>_<session_id>_procedural.csv`: exactly one participant
   summary row containing consent, eligibility, completed-session/practice counts,
   instruction duration, and overall duration.
@@ -169,11 +166,10 @@ one snapshot before sending any request:
   and timing remain in the full JSON.
 
 The same existing random 16-character `session_id` links all five files. It is
-generated once per page load, shared across listening sessions, and never
-replaced with a second participant identifier. The full JSON and Big Five CSV
-share one `completed_at` timestamp. The analysis CSVs omit that
+generated once per page load. The full JSON and Big Five CSV share one
+`completed_at` timestamp. The analysis CSVs omit that
 timestamp and experiment version. The minimal scorer CSV keeps only the ID and
-item columns. The internal experiment version is `ccm_draft_10`; the expanded
+item columns. The internal experiment version is `ccm_draft_11`; the expanded
 questionnaire is `gold_msi_general_emotion_23_v1`. GMSI aggregate scoring stays
 external: General uses the original 18 items and Emotion uses EM_01–EM_06.
 Do not calculate a combined 23-item total or fill historical missing Emotion
@@ -182,9 +178,8 @@ responses with zeros. External scorer updates are handled by the study owner.
 ### Experiment CSV columns
 
 Both conditions begin with `trial_no`, `work_id`, `session_id`, in that order,
-and end with `familiarity`, `response_time_seconds`. Trial numbers run continuously
-from 1 to 30 or 60 across the participant's main sessions, following the recorded
-presentation order rather than filenames or the original selection order.
+and end with `familiarity`, `response_time_seconds`. Trial numbers run from 1 to
+30 in the recorded presentation order.
 
 - Condition 1: the response columns are `emotion_1` through `emotion_N`, with
   one final retained keyword per cell in entry order. N is the largest keyword
@@ -217,29 +212,13 @@ raw response objects, keyword event histories, or questionnaire/procedural rows.
 The single row has exactly `session_id`, `condition`, `sessions_completed`,
 `overall_duration_minutes`, `consented`, `eligibility_1`, `eligibility_2`,
 `eligibility_3`, `eligibility_4`,
-`instruction_duration_minutes`, `practice_sessions_completed`, `phone_number`,
-`email_address`.
+`instruction_duration_minutes`, `practice_sessions_completed`.
 
-Both conditions show the optional language-selected contact-information page immediately
-after the last Big Five page and before debrief, including verification runs
-that skip listening sessions. Either field or both fields may be left blank.
-The page explains that contacts are collected for the pilot coffee-gift-card
-draw. A supplied email is checked by the browser's email input. Phone numbers
-use three digit-only fields in `000-0000-0000` format, requiring 3, 4, and 4
-digits. Completing each phone field advances focus to the next, with the last
-field advancing to email. All three phone fields may be blank; once a number
-is started, all three must be completed.
-
-The procedural CSV appends the phone number and email address as strings.
-The phone number contains exactly 11 digits without hyphens, preserving leading
-zeros (for example, `01012345678`). The raw JSON response retains the three
-segments as `phone_number_1`, `phone_number_2`, and `phone_number_3`, alongside
-the combined `phone_number` value.
-Unfilled fields are empty strings. Exactly one contact response row with both
-string fields must exist; a missing, duplicate, or malformed row stops export
-rather than inventing blank responses. The complete raw contact response also
-remains in JSON. Contact columns are not added to the experiment, GMSI, or
-Big Five CSVs.
+Both conditions proceed directly from the last Big Five page to debrief,
+including verification runs that skip the listening session. There is no
+participant contact-information page or contact response row. The procedural
+CSV omits telephone and email columns. This schema starts with `ccm_draft_11`;
+previously saved files are unchanged.
 
 The pilot uses four required Korean eligibility questions from the
 [reference survey](https://blues95.github.io/jangdan_project_test/):
@@ -252,8 +231,8 @@ flag. Consent is recorded on the preceding introduction page.
 
 Overall duration is the final debrief row's elapsed time divided by 60,000:
 from jsPsych's first consent screen through debrief acknowledgment, including
-instructions, practice, music sessions, questionnaires, and idle/loading time
-inside that timeline. It excludes startup before the timeline and final uploads.
+instructions, practice, the listening session, questionnaires, and idle/loading
+time inside that timeline. It excludes startup before the timeline and final uploads.
 Instruction duration is the instructions plugin's total response time divided
 by 60,000, including revisits without exporting navigation history. Practice
 counts completed cycles reaching the decision screen after familiarity, not
@@ -393,16 +372,17 @@ GMSI checks also cover pages of 12 and 11, all seven category positions,
 unchanged original 18-item wording, the five Emotion additions, unreversed
 24-column exports, excluded items, incomplete/mismatched or historical data,
 and selected language loading failures.
-Study export checks also cover 30/60 trial rows in both conditions, final keyword
-padding and Unicode/CSV escaping, renamed 1–9 dimension scores, cross-screen
-response timing, procedural durations/counts, verification runs, non-mutation,
-and preparation failures before any of the five uploads.
+Study export checks also cover 30-row runs in both conditions, historical
+60-row records, final keyword padding and Unicode/CSV escaping, renamed 1–9
+dimension scores, cross-screen response timing, procedural durations/counts,
+verification runs, non-mutation, and preparation failures before any of the five
+uploads.
 
 Startup checks cover both exact loading messages, failures before body parsing,
 stylesheet readiness, and initialization failures. Recovery checks validate ZIP
 directory entries and CRCs, compare every archived file with its prepared upload
-contents in both conditions/languages and one/two-session paths, and cover
-partial uploads, archive-generation failure, and cleanup after successful retry.
+contents in both conditions and languages, and cover partial uploads,
+archive-generation failure, and cleanup after successful retry.
 
 The control-flow checks use a minimal jsPsych/DOM boundary and do not replace
 browser verification of actual rendering or live persistence. For a browser
