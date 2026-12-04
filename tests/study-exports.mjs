@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createExperimentCsv, createProceduralCsv} from "../exports/study.js";
+import {createExperimentCsv, createProceduralCsv, createConnectLinkCsv} from "../exports/study.js";
 import {musicRows, practiceRows, parseStudyCsv} from "./study-fixtures.mjs";
 
 function complete(condition = "condition_1", sessions = 2, skip = false, attempts = 2) {
@@ -19,6 +19,15 @@ function complete(condition = "condition_1", sessions = 2, skip = false, attempt
   ];
   return {rows, metadata};
 }
+
+test("the Connect linkage CSV preserves the ID as a separate two-column record", () => {
+  assert.deepEqual(parseStudyCsv(createConnectLinkCsv("TEST_SESSION","00aBc123")), [
+    ["session_id","connect_participant_id"], ["TEST_SESSION","00aBc123"]
+  ]);
+  for (const id of [undefined, "", " ABC ", "=ABC", "ABC\n"]) {
+    assert.throws(() => createConnectLinkCsv("TEST_SESSION",id), /CONNECT_LINK_EXPORT_INVALID/);
+  }
+});
 
 test("Condition 1 exports one row per clip in presentation order, padded final emotion cells and exact seconds", () => {
   const {rows, metadata} = complete();

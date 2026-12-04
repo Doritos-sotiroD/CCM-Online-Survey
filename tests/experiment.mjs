@@ -11,7 +11,7 @@ import { scoreBigFive } from "../questionnaires/bigfive/scoring.js";
 import { createBigFiveCsv } from "../questionnaires/bigfive/export.js";
 import { buildGmsiTrials } from "../questionnaires/gmsi/questionnaire.js";
 import { createGmsiCsv } from "../questionnaires/gmsi/export.js";
-import { createExperimentCsv, createProceduralCsv } from "../exports/study.js";
+import { createExperimentCsv, createProceduralCsv, createConnectLinkCsv, isConnectParticipantId } from "../exports/study.js";
 import { createResultsZip } from "../exports/zip.js";
 import { musicRows as experimentRows, practiceRows } from "./study-fixtures.mjs";
 import { parseEmotionVocabulary, mountGuidedEmotionInput, normalizeEmotion, emotionResponseText } from "../emotion/guided-emotion.js";
@@ -28,8 +28,9 @@ const gmsiDatasets = Object.fromEntries(await Promise.all(["en", "ko"].map(async
   language, JSON.parse(await readFile(new URL(`../questionnaires/gmsi/data/${language}.json`, import.meta.url), "utf8"))
 ])));
 const sessionId = "TEST_BIGFIVE_ONLY";
+const connectId = "00TestConnectAbC";
 const metadata = {
-  session_id: sessionId, experiment_version: "ccm_draft_12", condition: "condition_1",
+  session_id: sessionId, experiment_version: "ccm_draft_13", condition: "condition_1",
   sessions_completed: 0, verification_skip_sessions: true, completed_at: "2026-10-11T00:00:00.000Z"
 };
 
@@ -39,7 +40,7 @@ test("direct-file startup explains how to open HTTP even when module imports are
     const document = {body:{innerHTML:""}};
     vm.runInNewContext(guard, {location:{protocol},document,surveyStartup:{language}});
     if (protocol === "file:") {
-      assert(document.body.innerHTML.includes('href="http://127.0.0.1:8765/"'));
+      assert(document.body.innerHTML.includes('href="http://127.0.0.1:8765/?participantId=TESTLOCAL"'));
       assert(document.body.innerHTML.includes("python -m http.server"));
       assert.equal(/[가-힣]/.test(document.body.innerHTML),language === "kor");
     } else {
@@ -395,7 +396,8 @@ class DataCollection {
   }
 }
 function makeApp({language="kor", condition=0, skip=true, upload, archive=createResultsZip, startup,
-  poolSize, metadataCsv, sample=(pool,count)=>pool.slice(0,count), shuffle=array=>[...array],
+  search = "?participantId=%300TestConnectAbC", poolSize, metadataCsv,
+  sample=(pool,count)=>pool.slice(0,count), shuffle=array=>[...array],
   loadEmotions=async language => emotionVocabularies[language], loadEmotionStyles=async () => {},
   getAudioPlayer=async () => {throw new Error("TEST_UNEXPECTED_AUDIO_REQUEST");},
   load=async language => structuredClone(datasets[language === "eng" ? "en" : "ko"]),
@@ -418,14 +420,16 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
     initJsPsych:options => {state.options=options;return jsPsych;},
     loadBigFive:load, buildBigFiveTrials, createBigFiveCsv,
     loadGmsi:loadMusic, buildGmsiTrials, createGmsiCsv,
-    createExperimentCsv, createProceduralCsv, performance:{now:()=>state.now},
+    createExperimentCsv, createProceduralCsv, createConnectLinkCsv, isConnectParticipantId,
+    performance:{now:()=>state.now},
     createResultsZip:archive,
     loadEmotionVocabulary:language => {state.emotionLanguages.push(language);return loadEmotions(language);},
     loadGuidedEmotionStyles:document => {state.emotionStyleRequests++;return loadEmotionStyles(document);},
     mountGuidedEmotionInput, normalizeEmotion, emotionResponseText,
     URL:{createObjectURL(blob){state.archives.push(blob);return `blob:TEST_${state.archives.length}`;},revokeObjectURL(url){state.revokedUrls.push(url);}},
     surveyStartup:startup ?? {language,computerAllowed:true,failed:false,stylesReady:Promise.resolve(),complete(){},fail(id){context.document.body.textContent="STARTUP_FAILED " + id;}},
-    AbortController, TextEncoder, Date, location:{protocol:"http:"}, document:{body:{}}, console,
+    AbortController, TextEncoder, URLSearchParams, Date,
+    location:{protocol:"http:",search}, document:{body:{}}, console,
     setTimeout:(callback, delay) => {const id=++state.nextTimer;state.timers.set(id,{callback,delay});return id;},
     clearTimeout:id => state.timers.delete(id),
     fetch:async (url, options) => {
@@ -455,6 +459,23 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
   return {app,state,context};
 }
 async function flush() { await new Promise(resolve => setImmediate(resolve)); }
+
+test("unusable Connect launch IDs block startup before initialization or any network request", async () => {
+  for (const language of ["eng","kor"]) {
+    for (const search of ["", "?participantid=abc", "?participantId=", "?participantId=%20", "?participantId=ABC%0A",
+      "?participantId=%3DABC", "?participantId=ABC&participantId=ABC", "?participantId=ABC&participantId=DEF"]) {
+      const {startup,status,listeners} = startupHarness(language);
+      const {app,state,context} = makeApp({language,skip:false,startup,search});
+      context.fetch = assert.fail;
+      await app.startExperiment();
+      listeners.get("error")();
+      assert.equal(startup.failed,true);
+      assert.equal(state.options,undefined);
+      assert.equal(app.sessionId,undefined);
+      assert.match(status.textContent,language === "eng" ? /reopen the survey from your CloudResearch Connect/ : /프로젝트 링크에서 설문을 다시/);
+    }
+  }
+});
 
 test("emotion resources load once only for listening Condition 1 in the selected language", async () => {
   for (const language of ["kor", "eng"]) for (const condition of [0, 1]) for (const skip of [false, true]) {
@@ -953,7 +974,7 @@ test("both languages and conditions go from Big Five to debrief without particip
   }
 });
 
-test("both conditions save all five files without collecting participant contacts", async () => {
+test("both conditions save all six files without collecting participant contacts", async () => {
   for (const condition of [0,1]) for (const skip of [false,true]) for (const language of ["eng","kor"]) {
     const {app,state} = makeApp({condition,skip,language});
     await app.startExperiment();
@@ -961,7 +982,7 @@ test("both conditions save all five files without collecting participant contact
     finishRows(state,language,state.properties.condition);
     const original = structuredClone(state.rows);
     await app.finishSurveyAndSave();
-    assert.equal(state.requests.length,5);
+    assert.equal(state.requests.length,6);
     const [json,...csvs] = state.requests.map(request => request.parsed);
     const saved = JSON.parse(json.data);
     assert.deepEqual(saved.trials,original);
@@ -976,7 +997,7 @@ test("both conditions save all five files without collecting participant contact
   }
 });
 
-test("five successful files share ID; JSON retains all raw data; experiment/procedural CSVs contain only agreed fields", async () => {
+test("six successful files share the session ID, and only the linkage file includes the Connect ID", async () => {
   for (const language of ["eng","kor"]) {
     const {app,state} = makeApp({language});
     await app.startExperiment();
@@ -984,14 +1005,23 @@ test("five successful files share ID; JSON retains all raw data; experiment/proc
     const original = structuredClone(state.rows);
     const pending = app.finishSurveyAndSave();
     await flush(); await pending;
-    assert.equal(state.requests.length,5);
+    assert.equal(state.requests.length,6);
     assert.equal(app.finishSurveyAndSave(),pending);
-    const [json,main,procedural,bigfive,gmsi] = state.requests.map(request => request.parsed);
-    assert.equal(json.filename,`CCM_ccm_draft_12_${sessionId}.json`);
-    assert.equal(main.filename,`CCM_ccm_draft_12_${sessionId}.csv`);
-    assert.equal(procedural.filename,`CCM_ccm_draft_12_${sessionId}_procedural.csv`);
-    assert.equal(bigfive.filename,`CCM_ccm_draft_12_${sessionId}_bigfive.csv`);
-    assert.equal(gmsi.filename,`CCM_ccm_draft_12_${sessionId}_gmsi.csv`);
+    const [json,main,procedural,bigfive,gmsi,connect] = state.requests.map(request => request.parsed);
+    assert.equal(json.filename,`CCM_ccm_draft_13_${sessionId}.json`);
+    assert.equal(main.filename,`CCM_ccm_draft_13_${sessionId}.csv`);
+    assert.equal(procedural.filename,`CCM_ccm_draft_13_${sessionId}_procedural.csv`);
+    assert.equal(bigfive.filename,`CCM_ccm_draft_13_${sessionId}_bigfive.csv`);
+    assert.equal(gmsi.filename,`CCM_ccm_draft_13_${sessionId}_gmsi.csv`);
+    assert.equal(connect.filename,`CCM_ccm_draft_13_${sessionId}_connect.csv`);
+    assert.deepEqual(parseCsv(connect.data),[
+      ["session_id","connect_participant_id"],[sessionId,connectId]
+    ]);
+    assert(!connect.filename.includes(connectId));
+    for (const file of [json,main,procedural,bigfive,gmsi]) {
+      assert(!file.data.includes(connectId));
+      assert(!file.data.includes("connect_participant_id"));
+    }
     const envelope = JSON.parse(json.data);
     assert.deepEqual(envelope.trials, original);
     assert.equal(envelope.session_id, sessionId);
@@ -1032,7 +1062,7 @@ test("normal runs export 30 music trials for either condition and preserve raw J
     finishRows(state,"kor",state.properties.condition);
     const before = structuredClone(state.rows);
     await app.finishSurveyAndSave();
-    assert.equal(state.requests.length,5);
+    assert.equal(state.requests.length,6);
     const [json,experiment,procedure] = state.requests.map(request=>request.parsed);
     const envelope = JSON.parse(json.data);
     assert.equal(envelope.sessions_completed,1);
@@ -1186,10 +1216,10 @@ test("missing, invalid or inconsistent predictability stops preparation before a
   }
 });
 
-test("sending has only the exact localized message; completion waits for the fifth confirmation", async () => {
+test("sending has only the exact localized message; completion waits for confirmation of the Connect linkage file", async () => {
   for (const language of ["eng","kor"]) {
     let release;
-    const {app,state} = makeApp({language, upload:async number => number === 5
+    const {app,state} = makeApp({language, upload:async number => number === 6
       ? new Promise(resolve => {release=()=>resolve({status:201,json:async()=>({message:"Success"})});})
       : {status:201,json:async()=>({message:"Success"})}});
     await app.startExperiment(); finishRows(state,language);
@@ -1197,7 +1227,7 @@ test("sending has only the exact localized message; completion waits for the fif
     const promise=app.finishSurveyAndSave(); promise.then(()=>{resolved=true;});
     assert.equal(app.finishSurveyAndSave(),promise);
     await flush();
-    assert.equal(state.requests.length,5);
+    assert.equal(state.requests.length,6);
     assert.equal(resolved,false);
     assert.equal(state.nodes["save-status"].textContent,language === "eng" ? "Sending results. Do not close the tab" : "결과를 전송중입니다. 창을 닫지 말고 잠시만 기다려 주십시오");
     assert.equal(state.nodes["save-reference"].hidden,true);
@@ -1216,7 +1246,7 @@ test("sending has only the exact localized message; completion waits for the fif
 });
 
 test("failure at each file position reveals ID, hides technical details, and retry skips saved files", async () => {
-  for (const failedPosition of [1,2,3,4,5]) {
+  for (const failedPosition of [1,2,3,4,5,6]) {
     let fail=true;
     const {app,state} = makeApp({upload:async number => {
       if (number === failedPosition && fail) {fail=false;throw new Error("PRIVATE_SERVER_DETAIL");}
@@ -1230,7 +1260,11 @@ test("failure at each file position reveals ID, hides technical details, and ret
     assert(state.nodes["save-reference"].textContent.includes(sessionId));
     assert.equal(state.nodes["save-retry"].disabled,true);
     assert.equal(state.nodes["save-retry"].hidden,false);
-    assert.equal(state.nodes["save-download"].hidden,false);
+    assert.equal(state.nodes["save-download"].hidden,failedPosition === 6);
+    if (failedPosition === 6) {
+      assert.equal(state.display.dataset.submissionFile,"CONNECT_CSV");
+      assert.equal(state.archives.length,0);
+    }
     assert.equal(/SAVE_|PRIVATE|HTTP|JSON|CSV|OSF/.test(state.nodes["save-status"].textContent),false);
     const failedRequest = state.requests.at(-1).body;
     await state.nodes["save-retry"].listeners.click();
@@ -1241,14 +1275,20 @@ test("failure at each file position reveals ID, hides technical details, and ret
     const concurrent = state.nodes["save-retry"].listeners.click();
     await retry; await concurrent; await promise;
     assert.equal(state.requests[failedPosition].body,failedRequest);
-    assert.equal(state.requests.length,6);
+    assert.equal(state.requests.length,7);
     assert.equal(state.nodes["save-reference"].hidden,true);
     assert.equal(state.nodes["save-download"].hidden,true);
     assert.equal(state.nodes["save-recovery-help"].hidden,true);
-    assert.equal(state.revokedUrls.length,1);
     assert.equal(state.nodes["save-completion"].hidden,false);
-    assert.deepEqual(await readResultsZip(state.archives[0]),state.requests.slice(0,failedPosition-1)
-      .concat(state.requests.slice(failedPosition)).map(request=>({filename:request.parsed.filename,data:request.parsed.data})));
+    if (failedPosition < 6) {
+      assert.equal(state.revokedUrls.length,1);
+      const archived = await readResultsZip(state.archives[0]);
+      const completed = state.requests.slice(0,failedPosition-1).concat(state.requests.slice(failedPosition,-1));
+      assert.deepEqual(archived,completed.map(request=>({filename:request.parsed.filename,data:request.parsed.data})));
+      assert(archived.every(file=>!file.data.includes(connectId)));
+    } else {
+      assert.equal(state.revokedUrls.length,0);
+    }
   }
 });
 
@@ -1321,7 +1361,7 @@ test("recovery ZIP contains all four CSVs and full JSON in both conditions/langu
       assert.equal(files[index].filename,state.requests[index].parsed.filename);
       assert.equal(files[index].data,state.requests[index].parsed.data);
     }
-    assert.equal(state.nodes["save-download"].download,`CCM_ccm_draft_12_${sessionId}.zip`);
+    assert.equal(state.nodes["save-download"].download,`CCM_ccm_draft_13_${sessionId}.zip`);
     assert.equal(state.nodes["save-download"].href,"blob:TEST_1");
     assert(state.nodes["save-recovery-help"].textContent.includes("ben701@kaist.ac.kr"));
     assert.deepEqual(state.rows,before);
@@ -1450,8 +1490,8 @@ function translationScreenDefinitions(state) {
 
 // Includes the approved five GMSI Emotion additions and 12/11 pagination.
 const approvedKoreanScreenHashes = {
-  "0": "1636ea9e539f9dbd6ef8d48de4c0ba381a5d0f1cda82351b3e0992b19201e25d",
-  "1": "3d61fc80f10c0bc795607c34370f804509a1b38b51b943e9825a8841e67be6f4"
+  "0": "6b87ee50787679338ac3cd459a1267a96f6a1f4f50ebc3a934ca5e8fe202151e",
+  "1": "3835b073fb23d6048bba99e6482e67c0cc3f6a888a85b871e78665e3357ad93e"
 };
 
 const approvedEnglishTranslations = [
@@ -1467,6 +1507,7 @@ const approvedEnglishTranslations = [
   "You will listen to short music clips and report the emotions you feel. Your responses will help us understand what emotions people experience while listening to music and how those experiences vary with individual characteristics. You will need headphones or earphones. The listening session is expected to take 30–40 minutes.",
   "We will ask for your age, gender, and level of education. We will also ask eligibility questions about hearing, hand movement, and neurological or psychiatric conditions. In addition to your responses to the music clips, we will ask about your personality and musical experience.",
   "The information you provide will be used to assess eligibility and for research analysis and will not be used for any other purposes.",
+  "We also record your CloudResearch Connect participant ID to match your survey submission with your participation record on Connect.",
   "Participation is voluntary. You can stop before submitting your responses by closing this page. If you have questions about the study, please contact Hyeonyong Lee at ben701@kaist.ac.kr.",
   "If you agree to participate and to the collection and use of the information described above, click [Next]. If you do not agree, please close this page.",
   "Next",

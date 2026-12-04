@@ -43,9 +43,9 @@ Python installation:
 python -m http.server 8765 --bind 127.0.0.1
 ```
 
-Keep the server running and open <http://127.0.0.1:8765/> in the browser.
-Data saving still uses the configured DataPipe experiment; do not complete a
-synthetic survey against production storage.
+Keep the server running and open <http://127.0.0.1:8765/?participantId=TESTLOCAL>
+with DataPipe requests intercepted, including condition assignment. The sample ID
+is for isolated testing. Participants use the project link from Connect.
 
 ## Workflow and verification toggle
 
@@ -54,8 +54,11 @@ checks, instructions/practice, and one required 30-trial listening session.
 After the final familiarity response, participants go directly to Gold-MSI
 (musical sophistication), followed by Big Five, debrief, and submission.
 Participant telephone numbers and email addresses are not collected.
-After participants click Finish and all five uploads are confirmed, the saved-results
-screen shows a CloudResearch Connect completion link in the selected language.
+At startup, the survey reads the case-sensitive `participantId` parameter from
+the CloudResearch Connect launch URL. It requires one nonempty identifier with
+letters and numbers before initializing jsPsych or requesting a condition.
+After participants click Finish and all six uploads are confirmed, the saved-results
+screen shows the Connect completion link in the selected language.
 It is hidden during saving and on failure, and does not appear in the debrief.
 
 During main trials, the emotion and familiarity pages show the same current
@@ -144,13 +147,13 @@ Keep these files with the application when publishing the static site.
 ## Data storage
 
 `index.html` uses jsPsych 8.3.0 and pinned plugins from CDN URLs. Completed,
-consented runs are sent directly to DataPipe experiment `RWxInotIIqbc` using the
-existing persistence flow. The public experiment ID is not a credential.
+consented runs are sent to the configured DataPipe experiment for delivery to
+the study's Google Drive destination. The public experiment ID is not a credential.
 
 ### What is saved
 
-After an acknowledged debrief, the application prepares five UTF-8 files from
-one snapshot before sending any request:
+After an acknowledged debrief, the application prepares five response files from
+one snapshot and a Connect linkage CSV before sending any request:
 
 - `CCM_<experiment_version>_<session_id>.json`: the full structured record,
   including every trial, both GMSI pages, all Big Five raw responses, scored
@@ -170,12 +173,15 @@ one snapshot before sending any request:
   1–7 selected-position codes, including the three numerical-category items.
   The raw 0–6 indexes, exact item/choice wording, language/version metadata,
   and timing remain in the full JSON.
+- `CCM_<experiment_version>_<session_id>_connect.csv`: one row with
+  `session_id` and `connect_participant_id`. Only this Drive file contains the
+  Connect ID. Keep its access restricted to staff who match submissions to Connect.
 
-The same existing random 16-character `session_id` links all five files. It is
+The same existing random 16-character `session_id` links all six files. It is
 generated once per page load. The full JSON and Big Five CSV share one
 `completed_at` timestamp. The analysis CSVs omit that
 timestamp and experiment version. The minimal scorer CSV keeps only the ID and
-item columns. The internal experiment version is `ccm_draft_12`; the expanded
+item columns. The internal experiment version is `ccm_draft_13`; the expanded
 questionnaire is `gold_msi_general_emotion_23_v1`. GMSI aggregate scoring stays
 external: General uses the original 18 items and Emotion uses EM_01–EM_06.
 Do not calculate a combined 23-item total or fill historical missing Emotion
@@ -283,10 +289,10 @@ in any file prevents all uploads.
 
 Requests go to `https://pipe.jspsych.org/api/data/` with `experimentID`,
 `filename`, and `data`. The order is JSON, experiment CSV, procedural CSV,
-Big Five CSV, then GMSI CSV.
+Big Five CSV, GMSI CSV, then the Connect linkage CSV.
 Each request has a 30-second timeout. Only HTTP 201 with
 `message: "Success"`, no error field, and no queue indication confirms storage.
-Completion requires explicit confirmation for all five files.
+Completion requires explicit confirmation for all six files.
 
 During preparation/transmission, the only status text is:
 
@@ -320,14 +326,13 @@ delivery. Existing DataPipe service-managed retries remain separate.
 
 ### Manual recovery ZIP
 
-After all five files have been prepared and validated, any upload failure or
-unconfirmed/queued/duplicate outcome reveals a localized results-ZIP download
-link and instructions to email the ZIP to `ben701@kaist.ac.kr` with the session
-ID. The archive contains the full JSON and all four CSVs, including files that
-were already uploaded successfully. Their contents and filenames are exactly
-those prepared for DataPipe; downloading does not generate a new ID, completion
-timestamp, or response snapshot. Reconcile emailed and online copies by session
-ID and filenames before analysis.
+A failed or unconfirmed response upload reveals a localized results ZIP with
+instructions to email it to `ben701@kaist.ac.kr` with the session ID. The ZIP
+contains the original JSON and four research CSVs, including any already
+confirmed. Reconcile emailed and online copies by session ID and filename.
+If the final linkage upload fails, the response files have already been confirmed.
+The screen shows the session ID and offers retry when possible. The Connect
+linkage CSV is excluded from the recovery ZIP.
 
 `exports/zip.js` creates a standard, uncompressed ZIP using browser APIs, with
 UTF-8 contents and per-file CRC-32 checksums. It adds no runtime dependency or
@@ -355,10 +360,9 @@ Sequential condition assignment must remain enabled for two conditions.
 The survey does not use the base64 endpoint. Do not put tokens or other secrets
 in browser code.
 
-[DataPipe's current notice](https://pipe.jspsych.org/) states that it will stop
-writing to OSF after November 16, 2026. The existing OSF destination and any
-necessary later migration must be handled separately; this change does not
-replace the persistence provider.
+The study owner configured Google Drive as the receiving destination.
+Confirm that all six files, including the two-column Connect linkage CSV,
+arrive in the intended private Drive folder before collecting participants.
 
 ## Local verification
 
@@ -370,7 +374,7 @@ node --test tests/experiment.mjs tests/gmsi.mjs tests/guided-emotion.mjs tests/s
 
 These dependency-free checks cover source wording fingerprints, both languages,
 reverse scoring and results, normal/skip paths in both conditions, separate
-CSV contents, full JSON retention, exact sending messages, delayed fifth-file
+CSV contents, full JSON retention, exact sending messages, delayed linkage-file
 confirmation, failure at each file position, stable retries, queued/duplicate/
 rejected/malformed responses, timeouts, and incomplete data. All network
 boundaries are intercepted; they never submit to production DataPipe.
@@ -381,8 +385,7 @@ and selected language loading failures.
 Study export checks also cover 30-row runs in both conditions, historical
 60-row records, final keyword padding and Unicode/CSV escaping, renamed 1–9
 dimension scores, cross-screen response timing, procedural durations/counts,
-verification runs, non-mutation, and preparation failures before any of the five
-uploads.
+verification runs, non-mutation, and preparation failures before any upload.
 
 Startup checks cover both exact loading messages, failures before body parsing,
 stylesheet readiness, and initialization failures. Recovery checks validate ZIP

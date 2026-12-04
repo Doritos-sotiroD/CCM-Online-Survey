@@ -80,9 +80,10 @@ From the repository root, run:
 python -m http.server 8765 --bind 127.0.0.1
 ```
 
-Open <http://127.0.0.1:8765/>. Use HTTP/HTTPS; opening `index.html` directly as a
-file prevents module and data loading. Data saving still uses the configured
-DataPipe experiment; do not complete synthetic surveys against production storage.
+For an isolated local preview, open <http://127.0.0.1:8765/?participantId=TESTLOCAL>
+with DataPipe requests intercepted. The sample ID is for testing only. Open
+`index.html` through HTTP so its modules and data can load. Participants enter
+through the CloudResearch Connect project link, which provides their actual ID.
 
 ## Verification
 

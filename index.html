@@ -23,16 +23,19 @@
       const text = language === "eng" ? {
         loading: "The experiment is being loaded",
         computerRequired: "Please open this link on a desktop or laptop computer to participate.",
+        connectLinkRequired: "Please reopen the survey from your CloudResearch Connect project link.",
         failure: "The experiment could not start. Please reload the page or contact ben701@kaist.ac.kr.",
         reference: "Session ID: "
       } : {
         loading: "실험이 로딩중입니다",
         computerRequired: "데스크톱 또는 노트북에서 이 링크를 열어 실험에 참여해 주세요.",
+        connectLinkRequired: "CloudResearch Connect의 프로젝트 링크에서 설문을 다시 열어 주세요.",
         failure: "실험을 시작하지 못했습니다. 페이지를 새로고침하거나 ben701@kaist.ac.kr로 문의해 주세요.",
         reference: "세션 ID: "
       };
       let started = false;
       let failed = false;
+      let failureMessage = text.failure;
       let reference = "";
       let resolveStyles;
       let rejectStyles;
@@ -50,14 +53,15 @@
           return;
         }
         const message = failed
-          ? text.failure + (reference ? " " + text.reference + reference : "")
+          ? failureMessage + (reference ? " " + text.reference + reference : "")
           : text.loading;
         if (status) status.textContent = message;
         else if (failed && document.body) document.body.textContent = message;
       }
-      function fail(sessionId) {
+      function fail(sessionId, message = failureMessage) {
         if (!computerAllowed || started || location.protocol === "file:") return;
         failed = true;
+        failureMessage = message;
         if (typeof sessionId === "string") reference = sessionId;
         render();
         rejectStyles(new Error("SURVEY_STARTUP_FAILED"));
@@ -69,6 +73,7 @@
       return {
         language, computerAllowed, stylesReady, render, fail,
         get failed() { return failed; },
+        requireConnectLink() { fail(undefined, text.connectLinkRequired); },
         stylesLoaded() { resolveStyles(); },
         complete() {
           if (failed) throw new Error("SURVEY_STARTUP_FAILED");
@@ -415,7 +420,7 @@
         <p>If you open the HTML file directly, the browser cannot load the survey files.</p>
         <p>Start a local web server in the survey folder, then open the address below.</p>
         <pre>python -m http.server 8765 --bind 127.0.0.1</pre>
-        <p><a href="http://127.0.0.1:8765/">http://127.0.0.1:8765/</a></p>
+        <p><a href="http://127.0.0.1:8765/?participantId=TESTLOCAL">http://127.0.0.1:8765/?participantId=TESTLOCAL</a></p>
       </div>
     `,
       kor: `
@@ -424,7 +429,7 @@
         <p>HTML 파일을 직접 열면 브라우저가 설문 파일을 불러오지 못합니다.</p>
         <p>설문 폴더에서 로컬 웹 서버를 실행한 뒤 아래 주소를 열어 주세요.</p>
         <pre>python -m http.server 8765 --bind 127.0.0.1</pre>
-        <p><a href="http://127.0.0.1:8765/">http://127.0.0.1:8765/</a></p>
+        <p><a href="http://127.0.0.1:8765/?participantId=TESTLOCAL">http://127.0.0.1:8765/?participantId=TESTLOCAL</a></p>
         <p>Open the survey through the local web server above, rather than opening the HTML file directly.</p>
       </div>
     `
@@ -439,7 +444,7 @@
   import { createBigFiveCsv } from "./questionnaires/bigfive/export.js";
   import { loadGmsi, buildGmsiTrials } from "./questionnaires/gmsi/questionnaire.js";
   import { createGmsiCsv } from "./questionnaires/gmsi/export.js";
-  import { createExperimentCsv, createProceduralCsv } from "./exports/study.js";
+  import { createExperimentCsv, createProceduralCsv, createConnectLinkCsv, isConnectParticipantId } from "./exports/study.js?v=ccm_draft_13";
   import { createResultsZip } from "./exports/zip.js";
   import { loadEmotionVocabulary, loadGuidedEmotionStyles, mountGuidedEmotionInput, normalizeEmotion, emotionResponseText } from "./emotion/guided-emotion.js";
 
@@ -451,6 +456,7 @@
 
   let jsPsych;
   let sessionId;
+  let connectParticipantId;
   const jsPsychOptions = {
     // Use WebAudio for more precise audio presentation.
     use_webaudio: true,
@@ -514,7 +520,7 @@
   let emotionVocabulary;
 
   // Change this when you revise the experiment.
-  const experimentVersion = "ccm_draft_12";
+  const experimentVersion = "ccm_draft_13";
 
   const dataSavingConfig = {
     // This public experiment ID is not an OSF credential.
@@ -744,7 +750,7 @@
           <p>Thank you for your interest in this study at KAIST. Before you decide whether to participate, please read the information below.</p>
           <p>You will listen to short music clips and report the emotions you feel. Your responses will help us understand what emotions people experience while listening to music and how those experiences vary with individual characteristics. You will need headphones or earphones. The listening session is expected to take 30–40 minutes.</p>
           <p>We will ask for your age, gender, and level of education. We will also ask eligibility questions about hearing, hand movement, and neurological or psychiatric conditions. In addition to your responses to the music clips, we will ask about your personality and musical experience.</p>
-          <p>The information you provide will be used to assess eligibility and for research analysis and will not be used for any other purposes.</p>
+          <p>The information you provide will be used to assess eligibility and for research analysis and will not be used for any other purposes. We also record your CloudResearch Connect participant ID to match your survey submission with your participation record on Connect.</p>
           <p>Participation is voluntary. You can stop before submitting your responses by closing this page. If you have questions about the study, please contact Hyeonyong Lee at ben701@kaist.ac.kr.</p>
           <p>If you agree to participate and to the collection and use of the information described above, click [Next]. If you do not agree, please close this page.</p>
         </div>
@@ -826,7 +832,7 @@
           <p>KAIST에서 진행하는 이 연구에 관심을 가져 주셔서 감사합니다. 참여 여부를 결정하시기 전에 아래 안내를 읽어 주세요.</p>
           <p>짧은 음악 클립을 듣고 그때 느낀 감정을 응답해 주세요. 여러분의 응답을 바탕으로 사람들이 음악을 들을 때 어떤 감정을 느끼는지, 그리고 그 감정이 개인의 특성에 따라 어떻게 달라지는지 살펴보고자 합니다. 참여하려면 헤드폰이나 이어폰이 필요합니다. 음악 청취 세션은 약 30~40분이 걸립니다.</p>
           <p>나이, 성별, 최종 학력을 묻습니다. 연구 참여 자격을 확인하기 위해 청력, 손 움직임, 신경계 또는 정신건강 관련 질환 여부에 대해서도 질문합니다. 음악 클립에 대한 응답 외에 성격과 음악 경험에 관한 질문도 드립니다.</p>
-          <p>제공하신 정보는 연구 참여 자격 확인과 연구 분석에만 사용됩니다.</p>
+          <p>제공하신 정보는 연구 참여 자격 확인과 연구 분석에만 사용됩니다. 또한 설문 제출 내역을 CloudResearch Connect 참여 기록과 연결하기 위해 Connect 참여자 ID를 수집합니다.</p>
           <p>연구 참여는 자발적입니다. 응답을 제출하기 전에는 언제든지 이 페이지를 닫아 참여를 중단할 수 있습니다. 연구에 대해 궁금한 점이 있으시면 연구자 이현용(<a href="mailto:ben701@kaist.ac.kr"><strong>ben701@kaist.ac.kr</strong></a>)에게 문의해 주세요.</p>
           <p>연구 참여와 위에 안내된 정보의 수집 및 이용에 동의하시면 <strong>[다음]</strong>을 눌러 주세요. 동의하지 않으시면 이 페이지를 닫아 주세요.</p>
         </div>
@@ -3083,7 +3089,7 @@
     let preparationCode = "SAVE_DATA_SERIALIZE";
     try {
       validateDataSavingConfig();
-      // All five files use one snapshot. Exporting never modifies live rows.
+      // All response files use one snapshot. Exporting never modifies live rows.
       const snapshot = jsPsych.data.get().readOnly();
       const completedAt = new Date().toISOString();
       const metadata = {
@@ -3111,13 +3117,17 @@
       preparationCode = "SAVE_PROCEDURAL_SERIALIZE";
       const proceduralCsv = createProceduralCsv(snapshot.values(), metadata);
 
+      preparationCode = "SAVE_CONNECT_SERIALIZE";
+      const connectCsv = createConnectLinkCsv(sessionId, connectParticipantId);
+
       // Prepare and size-check ALL immutable requests before sending any file.
       for (const [key, filename, data] of [
         ["JSON", baseName + ".json", dataString],
         ["CSV", baseName + ".csv", csvString],
         ["PROCEDURAL_CSV", baseName + "_procedural.csv", proceduralCsv],
         ["BIGFIVE_CSV", baseName + "_bigfive.csv", bigFiveCsv],
-        ["GMSI_CSV", baseName + "_gmsi.csv", gmsiCsv]
+        ["GMSI_CSV", baseName + "_gmsi.csv", gmsiCsv],
+        ["CONNECT_CSV", baseName + "_connect.csv", connectCsv]
       ]) {
         preparationCode = "SAVE_REQUEST_SERIALIZE";
         const requestBody = JSON.stringify({
@@ -3140,7 +3150,10 @@
     let recoveryUrl = null;
     function showRecoveryDownload() {
       try {
-        if (recoveryUrl === null) recoveryUrl = URL.createObjectURL(createResultsZip(files));
+        if (recoveryUrl === null) {
+          const responseFiles = files.filter(file => file.key !== "CONNECT_CSV");
+          recoveryUrl = URL.createObjectURL(createResultsZip(responseFiles));
+        }
         download.href = recoveryUrl;
         download.download = baseName + ".zip";
         download.hidden = false;
@@ -3199,7 +3212,8 @@
         }
         status.textContent = state === "queued" || state === "duplicate"
           ? text.blocked : text.failure;
-        showRecoveryDownload();
+        // The response files are already saved if only the final linkage upload failed.
+        if (activeFile?.key !== "CONNECT_CSV") showRecoveryDownload();
         if (state === "unconfirmed") {
           status.textContent += " " + text.retryHelp;
           retry.hidden = false;
@@ -3228,6 +3242,12 @@
       if (location.protocol === "file:") {
         throw new Error("LOCAL_WEB_SERVER_REQUIRED");
       }
+      const participantIds = new URLSearchParams(location.search).getAll("participantId");
+      if (participantIds.length !== 1 || !isConnectParticipantId(participantIds[0])) {
+        surveyStartup.requireConnectLink();
+        return;
+      }
+      connectParticipantId = participantIds[0];
       jsPsych = initJsPsych(jsPsychOptions);
       sessionId = jsPsych.randomization.randomID(16);
       jsPsych.data.addProperties({

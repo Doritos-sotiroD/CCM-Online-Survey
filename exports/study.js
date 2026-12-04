@@ -12,6 +12,17 @@ function csv(headers, records) {
   return [headers, ...records].map(row => row.map(cell).join(",")).join("\r\n") + "\r\n";
 }
 
+export function isConnectParticipantId(value) {
+  return typeof value === "string" && value.length > 0 && !/[^A-Za-z0-9]/.test(value);
+}
+
+export function createConnectLinkCsv(sessionId, participantId) {
+  if (typeof sessionId !== "string" || !sessionId || !isConnectParticipantId(participantId)) {
+    throw new Error("CONNECT_LINK_EXPORT_INVALID");
+  }
+  return csv(["session_id", "connect_participant_id"], [[sessionId, participantId]]);
+}
+
 function validateSnapshot(rows, metadata) {
   if (!Array.isArray(rows) || rows.some(row => row === null || typeof row !== "object") ||
       typeof metadata?.session_id !== "string" || !metadata.session_id ||
