@@ -3,7 +3,7 @@
 See the [repository overview](../README.md) for the file structure and main website entry point.
 
 The separate PowerShell-controlled [audio clip selector](audio-clip-selector.md)
-prepares 200 manually approved MP3 excerpts in `audio_temp` without changing the
+prepares manually approved MP3 excerpts in `audio_temp` without changing the
 experiment's audio pool or configuration.
 
 ## Local preview
@@ -54,6 +54,9 @@ checks, instructions/practice, and one required 30-trial listening session.
 After the final familiarity response, participants go directly to Gold-MSI
 (musical sophistication), followed by Big Five, debrief, and submission.
 Participant telephone numbers and email addresses are not collected.
+After participants click Finish and all five uploads are confirmed, the saved-results
+screen shows a CloudResearch Connect completion link in the selected language.
+It is hidden during saving and on failure, and does not appear in the debrief.
 
 During main trials, the emotion and familiarity pages show the same current
 clip number (`1/30` through `30/30`) centered immediately above the submission
@@ -81,17 +84,19 @@ save `sessions_completed: 1` after the main session completes.
 ## Stimulus selection
 
 In `index.html`, `experimentConfig.stimulusPoolSize` controls the number of
-eligible numbered clips (currently 200). `stimulusFirstNumber` controls the
-starting filename number (20), and `stimulusNumberStep` controls the interval
-between clip numbers (20). The eligible files are therefore `audio/0020.mp3`,
-`audio/0040.mp3`, ..., `audio/4000.mp3`. The pool must contain at least
+eligible numbered clips (currently 600). `stimulusFirstNumber` is 1 and
+`stimulusNumberStep` is 1, so every file from `audio/0001.mp3` through
+`audio/0600.mp3` is eligible. The pool must contain at least
 33 clips, use a positive integer interval, and exclude calibration audio.
 
-In the normal workflow, startup loads `data/metadata.csv`, validates each configured
-clip's `clip_filename` / `work_id` mapping, and samples 33 distinct integers from
-1 through 200 without replacement. With the current configuration, each sampled
-number is multiplied by 20 and padded to four digits to form its clip filename
-(1 → `0020.mp3`, 50 → `1000.mp3`, 200 → `4000.mp3`).
+In the normal workflow, startup loads `audio/Cowen_metadata.csv`, validates each
+configured clip's `stimulus_id` / `work_id` mapping, and samples 33 distinct integers
+from 1 through 600 uniformly without replacement. Each number is padded to four
+digits for its filename (1 → `0001.mp3`, 600 → `0600.mp3`). All 600 metadata rows
+are eligible, including the 100 control clips; there is no separate control quota.
+`data/metadata.csv` remains the full source-audio eligibility list for the audio
+preparation tool. Volume adjustment uses the original `audio_full/calibration.mp3`,
+outside the 600-clip sampling pool.
 The first 3 are reserved for practice and the next 30 form the main session.
 Practice preloads its three clips once. The main session preloads its 30 clips.
 Selection is independent across participants. Main listening, emotion, and
@@ -170,7 +175,7 @@ The same existing random 16-character `session_id` links all five files. It is
 generated once per page load. The full JSON and Big Five CSV share one
 `completed_at` timestamp. The analysis CSVs omit that
 timestamp and experiment version. The minimal scorer CSV keeps only the ID and
-item columns. The internal experiment version is `ccm_draft_11`; the expanded
+item columns. The internal experiment version is `ccm_draft_12`; the expanded
 questionnaire is `gold_msi_general_emotion_23_v1`. GMSI aggregate scoring stays
 external: General uses the original 18 items and Emotion uses EM_01–EM_06.
 Do not calculate a combined 23-item total or fill historical missing Emotion

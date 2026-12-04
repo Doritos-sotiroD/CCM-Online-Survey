@@ -12,7 +12,7 @@ Work conservatively. Preserve research validity, participant-data integrity, and
 - jsPsych and active plugins are currently loaded from pinned CDN URLs in `index.html`.
 - `jspsych/` contains checked-in jsPsych files, but these are not the current runtime source unless `index.html` is explicitly changed to use them.
 - `emotion/` contains the emotion-input module, its stylesheet, and both vocabulary lists. Their relative locations must remain consistent.
-- `data/metadata.csv` contains runtime stimulus metadata.
+- `audio/Cowen_metadata.csv` contains the 600 runtime stimulus mappings. `data/metadata.csv` retains the full source-audio eligibility list used by the audio clip selector.
 - `audio/` contains the existing experiment audio. `tools/audio_clip_selector.py` prepares separate clips in the ignored root `audio_temp/` folder.
 - `docs/` contains detailed experiment documentation, audio-tool instructions, and reference material; it is not a participant-data directory.
 - `img/` contains static image assets.

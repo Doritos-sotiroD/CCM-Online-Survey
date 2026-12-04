@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -277,6 +278,31 @@ class SelectorTests(unittest.TestCase):
         self.sources[0].write_bytes(b"changed source")
         with self.assertRaisesRegex(selector.SelectorError, "Source file changed"):
             self.session.validate_files()
+
+    def test_accepts_only_whole_second_truncation_for_onedrive_with_matching_size(self):
+        source = self.session.source
+        source["mtime_ns"] = 1_791_496_780_530_501_100
+        whole_second = 1_791_496_780_000_000_000
+        pinned = selector.SOURCE_PINNED_ATTRIBUTE
+        default_source = selector.DEFAULT_SOURCE
+        for directory, attrs, mtime, size, matches in (
+            (default_source, pinned, whole_second, source["size"], True),
+            (default_source, 0, whole_second, source["size"], False),
+            (self.source, 0, whole_second, source["size"], True),
+            (self.source, 0, whole_second + 1_000_000_000, source["size"], False),
+            (self.source, 0, whole_second + 100, source["size"], False),
+            (self.source, 0, whole_second, source["size"] + 1, False),
+        ):
+            with self.subTest(directory=directory, attrs=attrs, mtime=mtime, size=size), patch.object(
+                selector, "DEFAULT_SOURCE", directory
+            ), patch.object(
+                Path, "stat", return_value=SimpleNamespace(st_file_attributes=attrs, st_mtime_ns=mtime, st_size=size)
+            ):
+                if matches:
+                    self.assertEqual(selector.check_source(self.source, source), self.sources[8])
+                else:
+                    with self.assertRaisesRegex(selector.SelectorError, "Source file changed"):
+                        selector.check_source(self.source, source)
 
     def test_quit_during_playback_stops_player_and_preserves_candidate(self):
         data = self.ready_candidate()

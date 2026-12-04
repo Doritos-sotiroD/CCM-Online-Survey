@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, access } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
 import { crc32 } from "node:zlib";
@@ -29,7 +29,7 @@ const gmsiDatasets = Object.fromEntries(await Promise.all(["en", "ko"].map(async
 ])));
 const sessionId = "TEST_BIGFIVE_ONLY";
 const metadata = {
-  session_id: sessionId, experiment_version: "ccm_draft_11", condition: "condition_1",
+  session_id: sessionId, experiment_version: "ccm_draft_12", condition: "condition_1",
   sessions_completed: 0, verification_skip_sessions: true, completed_at: "2026-10-11T00:00:00.000Z"
 };
 
@@ -395,12 +395,12 @@ class DataCollection {
   }
 }
 function makeApp({language="kor", condition=0, skip=true, upload, archive=createResultsZip, startup,
-  poolSize=200, sample=(pool,count)=>pool.slice(0,count), shuffle=array=>[...array],
+  poolSize, metadataCsv, sample=(pool,count)=>pool.slice(0,count), shuffle=array=>[...array],
   loadEmotions=async language => emotionVocabularies[language], loadEmotionStyles=async () => {},
   getAudioPlayer=async () => {throw new Error("TEST_UNEXPECTED_AUDIO_REQUEST");},
   load=async language => structuredClone(datasets[language === "eng" ? "en" : "ko"]),
   loadMusic=async language => structuredClone(gmsiDatasets[language === "eng" ? "en" : "ko"])} = {}) {
-  const nodes = Object.fromEntries(["save-status","save-reference","save-retry","save-download","save-recovery-help"].map(id => [id, {
+  const nodes = Object.fromEntries(["save-status","save-reference","save-retry","save-download","save-recovery-help","save-completion","save-completion-link"].map(id => [id, {
     textContent:"", hidden:true, disabled:false, listeners:{}, addEventListener(name, handler){this.listeners[name]=handler;}
   }]));
   const display = {innerHTML:"", textContent:"", dataset:{}, querySelector(selector){assert(selector.slice(1) in nodes);return nodes[selector.slice(1)];}};
@@ -429,9 +429,11 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
     setTimeout:(callback, delay) => {const id=++state.nextTimer;state.timers.set(id,{callback,delay});return id;},
     clearTimeout:id => state.timers.delete(id),
     fetch:async (url, options) => {
-      if (url === "data/metadata.csv") {
+      if (url === "audio/Cowen_metadata.csv") {
         state.metadataRequests++;
-        return {ok:true,text:async () => "clip_filename,work_id\n" + Array.from({length:poolSize},(_, i) => `${String((i+1)*20).padStart(4,"0")}.mp3,WORK_${(i+1)*20}`).join("\n")};
+        return {ok:true,text:async () => metadataCsv === undefined
+          ? "stimulus_id,work_id\n" + Array.from({length:poolSize === undefined ? 600 : poolSize},(_, i) => `${String(i+1).padStart(4,"0")},WORK_${i+1}`).join("\n")
+          : metadataCsv};
       }
       if (url === "https://pipe.jspsych.org/api/condition/") return {status:200,json:async () => ({condition})};
       assert.equal(url, "https://pipe.jspsych.org/api/data/");
@@ -444,12 +446,12 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
   let source = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
     .replace(/^  import .*;\r?\n/gm, "")
     .replace("  startExperiment();", "");
-  source += `\nglobalThis.app = {startExperiment,finishSurveyAndSave,uploadCompletedSession,experimentConfig,dataSavingConfig,buildParticipantQuestionnaires,buildConsentAndEligibility,buildIntroductionAndPractice,buildCondition1Trials,buildCondition2Trials,getCompleted:()=>completedSessions,get sessionId(){return sessionId;}};`;
+  source += `\nglobalThis.app = {startExperiment,finishSurveyAndSave,uploadCompletedSession,experimentConfig,dataSavingConfig,parseStimulusMetadata,buildParticipantQuestionnaires,buildConsentAndEligibility,buildIntroductionAndPractice,buildCondition1Trials,buildCondition2Trials,getCompleted:()=>completedSessions,get sessionId(){return sessionId;}};`;
   vm.runInNewContext(source,context,{filename:"index.html"});
   const app = context.app;
   state.currentAudioFile = "audio/0020.mp3";
   app.experimentConfig.skipSessionsForVerification = skip;
-  app.experimentConfig.stimulusPoolSize = poolSize;
+  if (poolSize !== undefined) app.experimentConfig.stimulusPoolSize = poolSize;
   return {app,state,context};
 }
 async function flush() { await new Promise(resolve => setImmediate(resolve)); }
@@ -796,24 +798,24 @@ test("both conditions go from one main session directly to Gold-MSI and Big Five
   }
 });
 
-test("startup samples 33 distinct numbers from 1–200 and reserves disjoint 3/30 batches", async () => {
+test("startup samples 33 distinct numbers from all 600 clips and reserves disjoint 3/30 batches", async () => {
   for (const condition of [0,1]) for (const reverse of [false,true]) {
     const {app,state} = makeApp({condition,skip:false,sample:(pool,count)=>{
-      assert.deepEqual(Array.from(pool),Array.from({length:200},(_,i)=>i+1));
+      assert.deepEqual(Array.from(pool),Array.from({length:600},(_,i)=>i+1));
       return reverse ? pool.slice(-count).reverse() : pool.slice(0,count);
     }});
     await app.startExperiment();
-    assert.deepEqual(state.samplingRequests,[{size:200,count:33}]);
-    assert.equal(state.properties.stimulus_pool_size,200);
-    assert.equal(state.properties.stimulus_first_number,20);
+    assert.deepEqual(state.samplingRequests,[{size:600,count:33}]);
+    assert.equal(state.properties.stimulus_pool_size,600);
+    assert.equal(state.properties.stimulus_first_number,1);
     const {practiceAudioFiles,audioFiles} = app.experimentConfig;
     assert.deepEqual([practiceAudioFiles.length,audioFiles.length],[3,30]);
     assert.equal(new Set([...practiceAudioFiles,...audioFiles]).size,33);
     assert.deepEqual(Array.from(practiceAudioFiles),reverse
-      ? ["audio/4000.mp3","audio/3980.mp3","audio/3960.mp3"]
-      : ["audio/0020.mp3","audio/0040.mp3","audio/0060.mp3"]);
-    assert.equal(audioFiles[0],reverse ? "audio/3940.mp3" : "audio/0080.mp3");
-    assert.equal(audioFiles.at(-1),reverse ? "audio/3360.mp3" : "audio/0660.mp3");
+      ? ["audio/0600.mp3","audio/0599.mp3","audio/0598.mp3"]
+      : ["audio/0001.mp3","audio/0002.mp3","audio/0003.mp3"]);
+    assert.equal(audioFiles[0],reverse ? "audio/0597.mp3" : "audio/0004.mp3");
+    assert.equal(audioFiles.at(-1),reverse ? "audio/0568.mp3" : "audio/0033.mp3");
     assert(![...practiceAudioFiles,...audioFiles].includes("audio/practice.mp3"));
     const instructionsPosition = state.timeline.findIndex(trial=>trial.data?.task === "instructions");
     assert.deepEqual(Array.from(state.timeline[instructionsPosition + 1].audio),Array.from(practiceAudioFiles));
@@ -821,12 +823,12 @@ test("startup samples 33 distinct numbers from 1–200 and reserves disjoint 3/3
     assert.deepEqual(Array.from(mainTrials[0].audio),Array.from(audioFiles));
     if (condition === 0) {
       assert.equal(mainTrials[1].timeline_variables.length,30);
-      assert.equal(mainTrials[1].timeline_variables[0].stimulusId,reverse ? "3940" : "0080");
-      assert.equal(mainTrials[1].timeline_variables[0].workId,reverse ? "WORK_3940" : "WORK_80");
+      assert.equal(mainTrials[1].timeline_variables[0].stimulusId,reverse ? "0597" : "0004");
+      assert.equal(mainTrials[1].timeline_variables[0].workId,reverse ? "WORK_597" : "WORK_4");
     } else {
       assert.equal(mainTrials.length,1 + 30 * 3);
-      assert.equal(mainTrials[1].data.stimulus_id,reverse ? "3940" : "0080");
-      assert.equal(mainTrials[1].data.work_id,reverse ? "WORK_3940" : "WORK_80");
+      assert.equal(mainTrials[1].data.stimulus_id,reverse ? "0597" : "0004");
+      assert.equal(mainTrials[1].data.work_id,reverse ? "WORK_597" : "WORK_4");
     }
   }
 });
@@ -881,6 +883,26 @@ test("practice uses one fresh reserved clip per attempt, permits early exit and 
   }
 });
 
+test("all 600 runtime clips have metadata and both conditions retain the new work IDs", async () => {
+  const metadataCsv = await readFile(new URL("../audio/Cowen_metadata.csv",import.meta.url),"utf8");
+  const expected = Array.from({length:600},(_,i)=>`${String(i+1).padStart(4,"0")}.mp3`);
+  for (const condition of [0,1]) {
+    const {app,state} = makeApp({condition,skip:false,metadataCsv,
+      sample:(pool,count)=>condition === 0 ? pool.slice(0,count) : pool.slice(-count)});
+    assert.equal(app.experimentConfig.stimulusPoolSize,600);
+    const workIds = app.parseStimulusMetadata(metadataCsv);
+    assert.deepEqual([...workIds.keys()].sort(),expected);
+    await app.startExperiment();
+    const main = getMainSession(state).timeline;
+    const mapped = condition === 0 ? main[1].timeline_variables.map(row=>[row.audioFile,row.workId])
+      : main.filter(trial=>trial.data?.task === "excerpt_listening").map(trial=>[trial.data.audio_file,trial.data.work_id]);
+    assert.equal(mapped.length,30);
+    for (const [file,workId] of mapped) assert.equal(workId,workIds.get(file.split("/").pop()));
+    await access(new URL(`../${app.experimentConfig.calibrationAudioFile}`,import.meta.url));
+  }
+  await Promise.all(expected.map(filename=>access(new URL(`../audio/${filename}`,import.meta.url))));
+});
+
 test("undersized pools, invalid sampling and overlapping practice clips fail explicitly", async () => {
   const minimum = makeApp({skip:false,poolSize:33});
   await minimum.app.startExperiment();
@@ -896,14 +918,14 @@ test("undersized pools, invalid sampling and overlapping practice clips fail exp
     assert.equal(state.runs,0);
   }
   const missingMetadata = makeApp({skip:false});
-  missingMetadata.app.experimentConfig.stimulusFirstNumber = 21;
+  missingMetadata.app.experimentConfig.stimulusFirstNumber = 2;
   await assert.rejects(missingMetadata.app.startExperiment(),/STIMULUS_METADATA_MISSING_CLIP/);
   assert.equal(missingMetadata.state.runs,0);
   for (const sample of [
     (pool,count)=>pool.slice(0,count - 1),
     (pool,count)=>Array(count).fill(pool[0]),
     (pool,count)=>[0,...pool.slice(1,count)],
-    (pool,count)=>[201,...pool.slice(1,count)],
+    (pool,count)=>[601,...pool.slice(1,count)],
     (pool,count)=>[1.5,...pool.slice(1,count)]
   ]) {
     const {app,state} = makeApp({skip:false,sample});
@@ -927,6 +949,7 @@ test("both languages and conditions go from Big Five to debrief without particip
     const definitions = JSON.stringify(translationScreenDefinitions(state));
     assert.doesNotMatch(definitions,/contact_information|phone_number|email_address|participant-phone|participant-email|type=\\"(?:tel|email)\\"/);
     assert.match(state.timeline.at(-1).stimulus,/ben701@kaist.ac.kr/);
+    assert.doesNotMatch(state.timeline.at(-1).stimulus,/connect.cloudresearch.com/);
   }
 });
 
@@ -964,11 +987,11 @@ test("five successful files share ID; JSON retains all raw data; experiment/proc
     assert.equal(state.requests.length,5);
     assert.equal(app.finishSurveyAndSave(),pending);
     const [json,main,procedural,bigfive,gmsi] = state.requests.map(request => request.parsed);
-    assert.equal(json.filename,`CCM_ccm_draft_11_${sessionId}.json`);
-    assert.equal(main.filename,`CCM_ccm_draft_11_${sessionId}.csv`);
-    assert.equal(procedural.filename,`CCM_ccm_draft_11_${sessionId}_procedural.csv`);
-    assert.equal(bigfive.filename,`CCM_ccm_draft_11_${sessionId}_bigfive.csv`);
-    assert.equal(gmsi.filename,`CCM_ccm_draft_11_${sessionId}_gmsi.csv`);
+    assert.equal(json.filename,`CCM_ccm_draft_12_${sessionId}.json`);
+    assert.equal(main.filename,`CCM_ccm_draft_12_${sessionId}.csv`);
+    assert.equal(procedural.filename,`CCM_ccm_draft_12_${sessionId}_procedural.csv`);
+    assert.equal(bigfive.filename,`CCM_ccm_draft_12_${sessionId}_bigfive.csv`);
+    assert.equal(gmsi.filename,`CCM_ccm_draft_12_${sessionId}_gmsi.csv`);
     const envelope = JSON.parse(json.data);
     assert.deepEqual(envelope.trials, original);
     assert.equal(envelope.session_id, sessionId);
@@ -1181,9 +1204,14 @@ test("sending has only the exact localized message; completion waits for the fif
     assert.equal(state.nodes["save-retry"].hidden,true);
     assert.equal(state.nodes["save-download"].hidden,true);
     assert.equal(state.nodes["save-recovery-help"].hidden,true);
+    assert.equal(state.nodes["save-completion"].hidden,true);
     assert.equal(state.archives.length,0);
     release(); await flush(); await promise;
     assert.equal(resolved,true);
+    assert.equal(state.nodes["save-completion"].hidden,false);
+    assert.equal(state.nodes["save-completion-link"].textContent,language === "eng"
+      ? "Confirm survey completion on CloudResearch Connect"
+      : "CloudResearch Connect에서 설문 완료 확인하기");
   }
 });
 
@@ -1197,6 +1225,7 @@ test("failure at each file position reveals ID, hides technical details, and ret
     await app.startExperiment(); finishRows(state);
     const promise = app.finishSurveyAndSave(); await flush();
     assert.equal(state.requests.length,failedPosition);
+    assert.equal(state.nodes["save-completion"].hidden,true);
     assert.equal(state.nodes["save-reference"].hidden,false);
     assert(state.nodes["save-reference"].textContent.includes(sessionId));
     assert.equal(state.nodes["save-retry"].disabled,true);
@@ -1217,6 +1246,7 @@ test("failure at each file position reveals ID, hides technical details, and ret
     assert.equal(state.nodes["save-download"].hidden,true);
     assert.equal(state.nodes["save-recovery-help"].hidden,true);
     assert.equal(state.revokedUrls.length,1);
+    assert.equal(state.nodes["save-completion"].hidden,false);
     assert.deepEqual(await readResultsZip(state.archives[0]),state.requests.slice(0,failedPosition-1)
       .concat(state.requests.slice(failedPosition)).map(request=>({filename:request.parsed.filename,data:request.parsed.data})));
   }
@@ -1291,7 +1321,7 @@ test("recovery ZIP contains all four CSVs and full JSON in both conditions/langu
       assert.equal(files[index].filename,state.requests[index].parsed.filename);
       assert.equal(files[index].data,state.requests[index].parsed.data);
     }
-    assert.equal(state.nodes["save-download"].download,`CCM_ccm_draft_11_${sessionId}.zip`);
+    assert.equal(state.nodes["save-download"].download,`CCM_ccm_draft_12_${sessionId}.zip`);
     assert.equal(state.nodes["save-download"].href,"blob:TEST_1");
     assert(state.nodes["save-recovery-help"].textContent.includes("ben701@kaist.ac.kr"));
     assert.deepEqual(state.rows,before);
@@ -1421,7 +1451,7 @@ function translationScreenDefinitions(state) {
 // Includes the approved five GMSI Emotion additions and 12/11 pagination.
 const approvedKoreanScreenHashes = {
   "0": "1636ea9e539f9dbd6ef8d48de4c0ba381a5d0f1cda82351b3e0992b19201e25d",
-  "1": "7e14b2dbdeb97c0b096cf7b4895da3468b045129fd57931ef2535eb77c97b2b8"
+  "1": "3d61fc80f10c0bc795607c34370f804509a1b38b51b943e9825a8841e67be6f4"
 };
 
 const approvedEnglishTranslations = [
@@ -1535,6 +1565,7 @@ const approvedEnglishTranslations = [
   "Researcher: Hyeonyong Lee",
   "Contact: ben701@kaist.ac.kr",
   "Click the Finish button below to complete the survey.",
+  "Confirm survey completion on CloudResearch Connect",
   "Finish",
   "Sending results. Do not close the tab",
   "Submission could not be confirmed.",

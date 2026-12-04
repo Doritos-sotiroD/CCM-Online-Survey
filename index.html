@@ -496,16 +496,15 @@
     // Set false to run calibration, practice, and the main listening session.
     skipSessionsForVerification: false,
 
-    // Sample numbers 1–200; each maps to its number multiplied by 20.
-    // The 200 eligible files are 0020, 0040, ..., 4000.mp3.
-    stimulusPoolSize: 200,
-    stimulusFirstNumber: 20,
-    stimulusNumberStep: 20,
+    // Sample uniformly from all 600 numbered clips, 0001 through 0600.mp3.
+    stimulusPoolSize: 600,
+    stimulusFirstNumber: 1,
+    stimulusNumberStep: 1,
 
     // Filled once at startup with disjoint practice and main-session batches.
     practiceAudioFiles: [],
     audioFiles: [],
-    calibrationAudioFile: "audio/calibration.mp3"
+    calibrationAudioFile: "audio_full/calibration.mp3"
   };
 
   let completedSessions = 0;
@@ -515,7 +514,7 @@
   let emotionVocabulary;
 
   // Change this when you revise the experiment.
-  const experimentVersion = "ccm_draft_11";
+  const experimentVersion = "ccm_draft_12";
 
   const dataSavingConfig = {
     // This public experiment ID is not an OSF credential.
@@ -576,16 +575,16 @@
 
     const header = rows.shift();
     if (!header || new Set(header).size !== header.length ||
-        !header.includes("clip_filename") || !header.includes("work_id")) {
+        !header.includes("stimulus_id") || !header.includes("work_id")) {
       throw new Error("STIMULUS_METADATA_HEADER_INVALID");
     }
 
-    const clipColumn = header.indexOf("clip_filename");
+    const clipColumn = header.indexOf("stimulus_id");
     const workColumn = header.indexOf("work_id");
     const workIds = new Map();
     for (const values of rows) {
       if (values.length === 1 && values[0] === "") continue;
-      const filename = values[clipColumn];
+      const filename = values[clipColumn] + ".mp3";
       const workId = values[workColumn];
       if (values.length !== header.length || !/^\d{4,}\.mp3$/.test(filename) ||
           typeof workId !== "string" || !workId.trim() || workIds.has(filename)) {
@@ -608,7 +607,7 @@
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 30000);
     try {
-      const response = await fetch("data/metadata.csv", { signal: controller.signal, cache: "no-store" });
+      const response = await fetch("audio/Cowen_metadata.csv", { signal: controller.signal, cache: "no-store" });
       if (!response.ok) throw new Error("STIMULUS_METADATA_HTTP_ERROR");
       const workIds = parseStimulusMetadata(await response.text());
       for (const audioFile of audioPool) {
@@ -3009,7 +3008,8 @@
       download: "Download results ZIP",
       recoveryHelp: "Download the ZIP and attach it to an email to ben701@kaist.ac.kr. Include the session ID above. Downloading does not confirm online submission.",
       recoveryFailure: "The results ZIP could not be prepared. Keep this tab open and contact ben701@kaist.ac.kr with the session ID above.",
-      success: "Your responses have been saved. Thank you for participating."
+      success: "Your responses have been saved. Thank you for participating.",
+      completion: "Confirm survey completion on CloudResearch Connect"
     } : {
       sending: "결과를 전송중입니다. 창을 닫지 말고 잠시만 기다려 주십시오",
       failure: "제출을 확인하지 못했습니다. 아래 세션 ID를 기록하고 연구자에게 문의해 주세요. 창을 닫거나 새로고침하지 말아 주세요.",
@@ -3020,7 +3020,8 @@
       download: "결과 ZIP 다운로드",
       recoveryHelp: "ZIP 파일을 다운로드한 뒤 ben701@kaist.ac.kr로 보내는 이메일에 첨부해 주세요. 위 세션 ID도 함께 알려 주세요. 다운로드는 온라인 제출 완료를 의미하지 않습니다.",
       recoveryFailure: "결과 ZIP 파일을 준비하지 못했습니다. 이 창을 열어 둔 채 위 세션 ID와 함께 ben701@kaist.ac.kr로 문의해 주세요.",
-      success: "응답이 저장되었습니다. 참여해 주셔서 감사합니다."
+      success: "응답이 저장되었습니다. 참여해 주셔서 감사합니다.",
+      completion: "CloudResearch Connect에서 설문 완료 확인하기"
     };
 
     let rows;
@@ -3056,12 +3057,18 @@
     // Only the sending message is visible during preparation/upload.
     display.innerHTML = `
       <p id="save-status" role="status" aria-live="polite"></p>
+      <p id="save-completion" hidden>
+        <a id="save-completion-link" href="https://connect.cloudresearch.com/participant/project/1B2551706E/complete"></a>
+      </p>
       <p id="save-reference" hidden></p>
       <button id="save-retry" class="jspsych-btn" type="button" hidden></button>
       <a id="save-download" class="jspsych-btn" hidden></a>
       <p id="save-recovery-help" hidden></p>
     `;
     const status = display.querySelector("#save-status");
+    const completion = display.querySelector("#save-completion");
+    const completionLink = display.querySelector("#save-completion-link");
+    completionLink.textContent = text.completion;
     const reference = display.querySelector("#save-reference");
     const retry = display.querySelector("#save-retry");
     const download = display.querySelector("#save-download");
@@ -3175,6 +3182,7 @@
         }
         state = "saved";
         status.textContent = text.success;
+        completion.hidden = false;
         if (recoveryUrl !== null) {
           URL.revokeObjectURL(recoveryUrl);
           recoveryUrl = null;

@@ -21,7 +21,7 @@ CCM-Online-Survey/
 |   |-- english_emotion_list.txt       English vocabulary
 |   `-- korean_emotion_list.txt        Korean vocabulary
 |-- data/
-|   `-- metadata.csv                   Runtime clip-to-work mapping
+|   `-- metadata.csv                   Source-audio eligibility/work mapping
 |-- docs/
 |   |-- experiment.md                  Workflow, configuration, exports, and saving
 |   |-- audio-clip-selector.md          Audio-preparation instructions
@@ -31,7 +31,9 @@ CCM-Online-Survey/
 |       `-- normalization_analysis.csv Audio normalization analysis reference
 |-- tools/
 |   `-- audio_clip_selector.py         Interactive, resumable MP3 clip selector
-|-- audio/                             Existing numbered clips and setup audio
+|-- audio/                             600 numbered experiment clips (0001–0600)
+|   `-- Cowen_metadata.csv             Runtime clip-to-work mapping
+|-- audio_full/                        Retained original audio, including calibration
 |-- audio_temp/                        Local generated clips/progress; ignored by Git
 |-- exports/
 |   |-- study.js                       Experiment and procedural CSV exports
@@ -64,7 +66,11 @@ CCM-Online-Survey/
 The active website loads pinned jsPsych libraries from CDN URLs in `index.html`.
 Keep the emotion module, stylesheet, and word lists together: the module locates
 its supporting files relative to itself. `docs/reference/` contains supporting
-study material; `data/metadata.csv` is the metadata file loaded by the experiment.
+study material; `audio/Cowen_metadata.csv` maps the 600 active clips to their work
+IDs. `data/metadata.csv` retains the full source-audio eligibility list for the
+audio-preparation tool. The survey reserves 3 clips for practice and 30 for the
+main session, sampled without replacement. The volume check uses
+`audio_full/calibration.mp3`.
 
 ## Local preview
 

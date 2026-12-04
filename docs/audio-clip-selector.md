@@ -58,8 +58,11 @@ current replacement and rejection count, and current candidate.
 and actual start times, measured clip durations, and file checksums.
 Do not edit or remove it during an unfinished run. A recorded
 Keep interrupted during saving is completed on restart, without accepting a
-second clip or advancing twice. Missing/changed source files, modified clips,
+second clip or advancing twice. Missing or changed sources, modified clips,
 tool failures, and saving errors stop the program with an explicit error.
+For the default OneDrive source folder or an individual source marked "Always
+keep on this device", the selector also accepts the saved modification time
+truncated to the same whole second if its size matches.
 
 After the 500th Keep, `audio_temp\metadata.csv` contains one row per clip
 with `work_id`, `stimulus_id`, `clip_start_seconds`, and `clip_duration_seconds`.

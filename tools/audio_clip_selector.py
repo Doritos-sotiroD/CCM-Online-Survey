@@ -36,6 +36,8 @@ PROBE_TIMEOUT_SECONDS = 60
 SOURCE_READ_TIMEOUT_SECONDS = 600
 # Win32 FILE_ATTRIBUTE_RECALL_ON_OPEN and FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.
 SOURCE_RECALL_ATTRIBUTES = stat.FILE_ATTRIBUTE_OFFLINE | 0x00040000 | 0x00400000
+# Win32 FILE_ATTRIBUTE_PINNED ("Always keep on this device").
+SOURCE_PINNED_ATTRIBUTE = 0x00080000
 PROGRESS_VERSION = 2
 PROGRESS_FILE = "clip_selector_progress.json"
 METADATA_FILE = "metadata.csv"
@@ -186,8 +188,16 @@ def output_lock(output):
 
 def check_source(directory, source):
     path = directory / source["filename"]
-    stat = path.stat()
-    if stat.st_size != source["size"] or stat.st_mtime_ns != source["mtime_ns"]:
+    info = path.stat()
+    saved_time = source["mtime_ns"]
+    # OneDrive can truncate a downloaded file's modification time whether pinned or not.
+    one_second_ns = 1_000_000_000
+    truncated_time = saved_time - (saved_time % one_second_ns)
+    onedrive_source = directory == DEFAULT_SOURCE or bool(info.st_file_attributes & SOURCE_PINNED_ATTRIBUTE)
+    timestamp_matches = info.st_mtime_ns == saved_time or (
+        onedrive_source and info.st_mtime_ns == truncated_time
+    )
+    if info.st_size != source["size"] or not timestamp_matches:
         raise SelectorError(f"Source file changed since this run began: {path}")
     return path
 
