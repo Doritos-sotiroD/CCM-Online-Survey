@@ -1437,7 +1437,9 @@ test("recovery ZIP contains all four CSVs and full JSON in both conditions/langu
     assert.equal(recoveredMusic[0].length,24);
     assert.equal(recoveredMusic[0].filter(id=>id==="EM_04").length,1);
     assert.equal(recoveredMusic[1][recoveredMusic[0].indexOf("EM_02")],"6");
-    const {trials,...metadata} = envelope;
+    const {trials,datapipe_condition_number,list_number,...metadata} = envelope;
+    assert.equal(datapipe_condition_number,testBatch.start_number + conditionNumber);
+    assert.equal(list_number,byId.get(testBatch.lists[conditionNumber]).list_number);
     const datasetLanguage = language === "kor" ? "ko" : "en";
     assert.deepEqual(trials,before);
     assert.deepEqual(files.map(file=>file.data),[

@@ -688,6 +688,8 @@
     const list = lists.get(batch.lists[index]);
     const path = id => `audio/${id}.mp3`;
     experimentConfig.condition = list.condition;
+    experimentConfig.datapipeConditionNumber = number;
+    experimentConfig.listNumber = list.list_number;
     experimentConfig.practiceAudioFiles = list.practice_stimulus_ids.map(path);
     experimentConfig.audioFiles = list.main_stimulus_ids.map(path);
     experimentConfig.selectionOrder = list.main_selection_order.map(path);
@@ -3147,6 +3149,8 @@
       };
       const dataString = JSON.stringify({
         ...metadata,
+        datapipe_condition_number: experimentConfig.datapipeConditionNumber,
+        list_number: experimentConfig.listNumber,
         trials: snapshot.values()
       });
 
