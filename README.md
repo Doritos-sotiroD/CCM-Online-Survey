@@ -3,6 +3,10 @@
 Browser-based jsPsych experiment for evaluating emotions elicited by CCM.
 Start with **[index.html](index.html)** for the website, configuration, and experiment timeline.
 
+This branch uses **56 prepared lists, 28 per condition**. Recruitment starts
+closed. Follow the [batch instructions](docs/weighted-sampling.md) before
+opening Connect and between rounds.
+
 Gold-MSI collects the General and Emotion scales as 23 unique items on pages
 of 12 and 11, in English or Korean. Its separate CSV contains `session_id` and
 23 unreversed item codes; aggregate scoring remains external.
@@ -21,15 +25,20 @@ CCM-Online-Survey/
 |   |-- english_emotion_list.txt       English vocabulary
 |   `-- korean_emotion_list.txt        Korean vocabulary
 |-- data/
+|   |-- sampling/additional-56-v1/     Aggregate counts, quotas, lists and batch
 |   `-- metadata.csv                   Source-audio eligibility/work mapping
 |-- docs/
 |   |-- experiment.md                  Workflow, configuration, exports, and saving
+|   |-- weighted-sampling.md           Batch setup and replacement instructions
 |   |-- audio-clip-selector.md          Audio-preparation instructions
 |   `-- reference/
 |       |-- translation.txt            Dimensional-question translation reference
 |       |-- integrated_korean_emotion_list.xlsx
 |       `-- normalization_analysis.csv Audio normalization analysis reference
 |-- tools/
+|   |-- prepare_next_batch.py          Review completions and prepare remaining lists
+|   |-- prepare_sampling_plan.py       Verify baseline and allocate quotas
+|   |-- generate_sampling_lists.py     Generate seeded lists from quotas
 |   `-- audio_clip_selector.py         Interactive, resumable MP3 clip selector
 |-- audio/                             600 numbered experiment clips (0001–0600)
 |   `-- Cowen_metadata.csv             Runtime clip-to-work mapping
@@ -58,6 +67,7 @@ CCM-Online-Survey/
 |   |-- study-exports.mjs               Experiment/procedural export checks
 |   |-- study-fixtures.mjs             Simulated experiment data
 |   |-- emotion-dom.mjs                DOM support for response tests
+|   |-- test_sampling*.py              Count, list and batch checks
 |   `-- test_audio_clip_selector.py    Audio-tool tests using temporary fixtures
 |-- img/                               Retained image assets
 `-- jspsych/                           Retained library copies; not loaded by the site
@@ -68,8 +78,8 @@ Keep the emotion module, stylesheet, and word lists together: the module locates
 its supporting files relative to itself. `docs/reference/` contains supporting
 study material; `audio/Cowen_metadata.csv` maps the 600 active clips to their work
 IDs. `data/metadata.csv` retains the full source-audio eligibility list for the
-audio-preparation tool. The survey reserves 3 clips for practice and 30 for the
-main session, sampled without replacement. The volume check uses
+audio-preparation tool. Each list reserves 3 practice clips and 30 separate
+main clips in randomized order. The volume check uses
 `audio_full/calibration.mp3`.
 
 ## Local preview
@@ -80,10 +90,10 @@ From the repository root, run:
 python -m http.server 8765 --bind 127.0.0.1
 ```
 
-For an isolated local preview, open <http://127.0.0.1:8765/?participantId=TESTLOCAL>
-with DataPipe requests intercepted. The sample ID is for testing only. Open
-`index.html` through HTTP so its modules and data can load. Participants enter
-through the CloudResearch Connect project link, which provides their actual ID.
+Open <http://127.0.0.1:8765/?participantId=TESTLOCAL> to check the startup
+screen. A closed batch stops before consent. Localhost blocks live assignments.
+See [isolated preview instructions](docs/experiment.md#local-preview) for
+questionnaire and listening checks. Participants use the Connect project link.
 
 ## Verification
 
@@ -93,7 +103,13 @@ From the repository root with an existing Node.js 22.7+ installation:
 node --test tests/experiment.mjs tests/gmsi.mjs tests/guided-emotion.mjs tests/study-exports.mjs
 ```
 
-These checks intercept network requests and use simulated responses. For the
+These checks intercept network requests and use simulated responses. Run the
+offline scheduling checks with Python as well.
+
+```powershell
+python -B -m unittest discover -s tests -p "test_sampling*.py" -v
+```
+
 Python audio-selector tests, using the existing Python and FFmpeg tools:
 
 ```powershell
@@ -117,6 +133,7 @@ controls, source selection and replacement, and resuming a run.
 
 ## Detailed documentation
 
+- [Additional-participant counts, seeded quotas, and participant lists](docs/weighted-sampling.md)
 - [Experiment workflow and verification toggle](docs/experiment.md#workflow-and-verification-toggle)
 - [Stimulus selection](docs/experiment.md#stimulus-selection)
 - [Questionnaires](docs/experiment.md#questionnaires)

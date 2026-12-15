@@ -11,7 +11,7 @@ experiment's audio pool or configuration.
 The survey accepts desktop and laptop browsers. Phones, tablets, and
 unrecognized devices see a message asking the participant to reopen the link
 on a computer. This check runs before jsPsych initialization, session ID
-generation, and DataPipe condition assignment, including in verification mode.
+generation, and any DataPipe condition request. It also runs in verification mode.
 It uses browser-reported device information, so a mobile browser that fully
 identifies as a desktop can pass. The backup HTML URL redirects to the main page.
 
@@ -43,9 +43,13 @@ Python installation:
 python -m http.server 8765 --bind 127.0.0.1
 ```
 
-Keep the server running and open <http://127.0.0.1:8765/?participantId=TESTLOCAL>
-with DataPipe requests intercepted, including condition assignment. The sample ID
-is for isolated testing. Participants use the project link from Connect.
+Open <http://127.0.0.1:8765/?participantId=TESTLOCAL> to check startup.
+The initial batch is closed. The page also blocks live counter requests on
+localhost and HTTP. For a questionnaire preview in an isolated copy, intercept
+all uploads and use the verification toggle below. For a full listening check,
+use the Node tests or an isolated HTTPS test origin with an in-memory active
+batch and all DataPipe requests intercepted. Opening the real participant URL
+with a test ID can consume a list.
 
 ## Workflow and verification toggle
 
@@ -79,30 +83,30 @@ original excerpt's end, and saved fields are unchanged.
 setting. Its default value of `false` enables the normal listening workflow.
 When set to `true`, participants go directly from consent, eligibility, and
 demographics to Gold-MSI and Big Five. They skip calibration, practice, the
-listening session, audio preloads, and stimulus-metadata fetching. The normal
-DataPipe condition assignment still occurs. These runs save
+listening session, audio preloads, and stimulus-metadata fetching.
+`experimentConfig.verificationCondition` selects the questionnaire condition
+without consuming a recruitment number. The save flow still runs. These runs save
 `sessions_completed: 0` and `verification_skip_sessions: true`. Normal runs
 save `sessions_completed: 1` after the main session completes.
 
 ## Stimulus selection
 
-In `index.html`, `experimentConfig.stimulusPoolSize` controls the number of
-eligible numbered clips (currently 600). `stimulusFirstNumber` is 1 and
-`stimulusNumberStep` is 1, so every file from `audio/0001.mp3` through
-`audio/0600.mp3` is eligible. The pool must contain at least
-33 clips, use a positive integer interval, and exclude calibration audio.
+In `index.html`, `selectSessionStimuli()` loads `audio/Cowen_metadata.csv` and
+the [prepared lists and current batch](weighted-sampling.md). It checks the
+600 file mappings from `0001.mp3` through `0600.mp3`, including all 100 Cowen
+clips, and validates the lists before requesting a number. The number minus
+`batch.start_number` selects a list. That list determines the condition, three
+practice clips, and 30 distinct main clips. A closed batch or a number outside
+the batch range stops startup before consent.
 
-In the normal workflow, startup loads `audio/Cowen_metadata.csv`, validates each
-configured clip's `stimulus_id` / `work_id` mapping, and samples 33 distinct integers
-from 1 through 600 uniformly without replacement. Each number is padded to four
-digits for its filename (1 → `0001.mp3`, 600 → `0600.mp3`). All 600 metadata rows
-are eligible, including the 100 control clips; there is no separate control quota.
+The lists already contain independently shuffled playback orders. Both
+condition timelines keep that order. `source_index` records the one-based
+position in the original selection, before playback shuffling.
 `data/metadata.csv` remains the full source-audio eligibility list for the audio
 preparation tool. Volume adjustment uses the original `audio_full/calibration.mp3`,
 outside the 600-clip sampling pool.
-The first 3 are reserved for practice and the next 30 form the main session.
 Practice preloads its three clips once. The main session preloads its 30 clips.
-Selection is independent across participants. Main listening, emotion, and
+Main listening, emotion, and
 familiarity rows record `work_id` and `session_number: 1`. Shared rows record
 `stimulus_pool_size` and `stimulus_first_number`.
 Missing/invalid metadata or audio stops the affected workflow.
@@ -277,9 +281,11 @@ questionnaires. Import CSV as UTF-8. Nested objects in the unchanged Big Five
 CSV remain quoted JSON cells.
 
 Only consented runs ending with an acknowledged debrief upload. Unfinished runs
-and early exits do not upload. There is no ongoing autosave, browser storage,
-or reload recovery. Responses stay in memory while the tab
-is open. Closing/reloading before confirmed submission can lose unsaved data.
+and early exits do not upload. In the same tab, `sessionStorage` keeps the
+assignment number under a hash of the experiment, batch and Connect ID.
+A pending request blocks a second request on reload if the first result is
+unknown. Reloading after assignment restarts the survey with the same list
+and a fresh session ID. Answers stay in memory and are lost on reload.
 
 Every questionnaire must be complete and internally consistent before upload.
 Each encoded request must be smaller than 32,000,000 bytes. Preparation failure
@@ -356,7 +362,9 @@ Any required-field rule applied to all files must accept that schema.
 `trials` exists only in the JSON envelope and must not be required for CSV.
 Verify that validation also accepts the wide, single-row Big Five CSV.
 
-Sequential condition assignment must remain enabled for two conditions.
+For these 56 lists, set sequential assignment to 1,000 before recruitment.
+The two research conditions come from the lists. See the
+[batch instructions](weighted-sampling.md) for setup and replacements.
 The survey does not use the base64 endpoint. Do not put tokens or other secrets
 in browser code.
 

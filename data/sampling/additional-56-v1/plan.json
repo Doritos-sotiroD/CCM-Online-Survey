@@ -1,0 +1,154 @@
+{
+  "sampling_plan_version": "ccm-additional-56-v1",
+  "stage": "baseline_and_quotas_only",
+  "seed": 20261215,
+  "condition_seeds": {
+    "condition_1": "20261215:condition_1",
+    "condition_2": "20261215:condition_2"
+  },
+  "randomization": {
+    "generator": "Python random.Random (MT19937), seed version 2",
+    "python_version": "3.12.14",
+    "tie_break": "random.choice over tied IDs in ascending four-digit order",
+    "allocation": "840 sequential increments of the lowest projected count per condition"
+  },
+  "pool_size": 600,
+  "cowen_control_clips": 100,
+  "main_clips_per_participant": 30,
+  "additional_completed_participants_per_condition": 28,
+  "baseline_experiment_versions": {
+    "ccm_draft_13": 190
+  },
+  "baseline_audit": {
+    "raw_json_sessions": 190,
+    "workbook_raw_session_clip_pairs_match": true,
+    "unique_main_clips_per_session": 30,
+    "completion_consent_debrief_checks_passed": true,
+    "main_listening_evaluation_familiarity_sets_match": true,
+    "participant_data_exported": false
+  },
+  "sources": {
+    "raw_archive": {
+      "filename": "survey_raw_integrated.zip",
+      "sha256": "2fd216e3e1fdaa6b96d266e31c2411f918a769527acf0fa8089f0f1a213d1ff2"
+    },
+    "workbook": {
+      "filename": "study_results.xlsx",
+      "sha256": "6347aaac4cd8ed8bd24b92c51ddea557609ac22cb773dc21ca23ad5300e41e3f"
+    },
+    "stimulus_metadata": {
+      "filename": "Cowen_metadata.csv",
+      "sha256": "048e902364275d325f04725e1c0d0769eec37e030de70b833d12154ba77abe00"
+    }
+  },
+  "outputs": {
+    "baseline_counts.csv": {
+      "rows": 600,
+      "sha256": "e1517683ead9d2456382cd7aaaf2b184bc1ddfbd9276020977c21f6f0a77878d"
+    },
+    "response_quotas.csv": {
+      "rows": 600,
+      "sha256": "047428fea1ab9550510fa5ea1e9a10fe278a1f5ffae2197295dfffe2f36523db"
+    }
+  },
+  "conditions": {
+    "condition_1": {
+      "baseline_completed_sessions": 95,
+      "baseline_evaluations": 2850,
+      "baseline_histogram": {
+        "0": 6,
+        "1": 20,
+        "2": 59,
+        "3": 79,
+        "4": 124,
+        "5": 112,
+        "6": 86,
+        "7": 47,
+        "8": 44,
+        "9": 13,
+        "10": 7,
+        "11": 2,
+        "13": 1
+      },
+      "zero_response_clips": 6,
+      "new_evaluation_quota": 840,
+      "quota_histogram": {
+        "0": 233,
+        "1": 120,
+        "2": 106,
+        "3": 74,
+        "4": 52,
+        "5": 12,
+        "6": 3
+      },
+      "cowen_baseline_evaluations": 459,
+      "cowen_new_evaluation_quota": 154,
+      "projected_evaluations": 3690,
+      "projected_average": 6.15,
+      "projected_histogram": {
+        "5": 129,
+        "6": 357,
+        "7": 47,
+        "8": 44,
+        "9": 13,
+        "10": 7,
+        "11": 2,
+        "13": 1
+      },
+      "acceptance_bands": {
+        "5": 129,
+        "6": 357,
+        "7_or_more": 114
+      }
+    },
+    "condition_2": {
+      "baseline_completed_sessions": 95,
+      "baseline_evaluations": 2850,
+      "baseline_histogram": {
+        "0": 3,
+        "1": 27,
+        "2": 53,
+        "3": 100,
+        "4": 108,
+        "5": 110,
+        "6": 78,
+        "7": 54,
+        "8": 37,
+        "9": 17,
+        "10": 4,
+        "11": 8,
+        "12": 1
+      },
+      "zero_response_clips": 3,
+      "new_evaluation_quota": 840,
+      "quota_histogram": {
+        "0": 242,
+        "1": 108,
+        "2": 102,
+        "3": 87,
+        "4": 39,
+        "5": 21,
+        "6": 1
+      },
+      "cowen_baseline_evaluations": 459,
+      "cowen_new_evaluation_quota": 150,
+      "projected_evaluations": 3690,
+      "projected_average": 6.15,
+      "projected_histogram": {
+        "5": 151,
+        "6": 328,
+        "7": 54,
+        "8": 37,
+        "9": 17,
+        "10": 4,
+        "11": 8,
+        "12": 1
+      },
+      "acceptance_bands": {
+        "5": 151,
+        "6": 328,
+        "7_or_more": 121
+      }
+    }
+  }
+}

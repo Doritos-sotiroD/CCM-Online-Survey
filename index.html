@@ -502,7 +502,10 @@
     // Set false to run calibration, practice, and the main listening session.
     skipSessionsForVerification: false,
 
-    // Sample uniformly from all 600 numbered clips, 0001 through 0600.mp3.
+    // For questionnaire verification only. No recruitment number is consumed.
+    verificationCondition: "condition_1",
+
+    // The frozen lists reference 0001 through 0600.mp3.
     stimulusPoolSize: 600,
     stimulusFirstNumber: 1,
     stimulusNumberStep: 1,
@@ -532,8 +535,9 @@
     retryDelayMs: 5000
   };
 
-  // Retrieved once before assigning the condition and assembling the timeline.
-  let retrievedConditionNumber;
+  const schedulePath = "data/sampling/additional-56-v1/lists/";
+  const planVersion = "ccm-additional-56-v1";
+  const counterSize = 1000;
 
   function parseStimulusMetadata(csv) {
     // Read CSV quoting, including commas, escaped quotes, and line breaks.
@@ -601,43 +605,96 @@
     return workIds;
   }
 
-  async function selectSessionStimuli() {
-    const pool = Array.from({ length: experimentConfig.stimulusPoolSize }, (_, index) => index + 1);
-    const audioFileForNumber = number =>
-      `audio/${String(experimentConfig.stimulusFirstNumber + (number - 1) * experimentConfig.stimulusNumberStep).padStart(4, "0")}.mp3`;
-    const audioPool = pool.map(audioFileForNumber);
-    if (audioPool.includes(experimentConfig.calibrationAudioFile)) {
-      throw new Error("STIMULUS_POOL_INCLUDES_SETUP_AUDIO");
-    }
-
+  async function loadSchedule() {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 30000);
+    const read = async path => {
+      const response = await fetch(path, { signal: controller.signal, cache: "no-store" });
+      if (!response.ok) throw new Error("STIMULUS_FILE_HTTP_ERROR: " + path);
+      return response.text();
+    };
     try {
-      const response = await fetch("audio/Cowen_metadata.csv", { signal: controller.signal, cache: "no-store" });
-      if (!response.ok) throw new Error("STIMULUS_METADATA_HTTP_ERROR");
-      const workIds = parseStimulusMetadata(await response.text());
-      for (const audioFile of audioPool) {
-        const workId = workIds.get(audioFile.split("/").pop());
+      const [csv, listText, batchText] = await Promise.all([
+        read("audio/Cowen_metadata.csv"), read(schedulePath + "participant_lists.json"),
+        read(schedulePath + "batch.json")
+      ]);
+      const workIds = parseStimulusMetadata(csv);
+      for (let number = 1; number <= experimentConfig.stimulusPoolSize; number++) {
+        const file = String(number).padStart(4, "0") + ".mp3";
+        const workId = workIds.get(file);
         if (workId === undefined) throw new Error("STIMULUS_METADATA_MISSING_CLIP");
-        stimulusWorkIds.set(audioFile, workId);
+        stimulusWorkIds.set("audio/" + file, workId);
       }
 
-      const selectedNumbers = jsPsych.randomization.sampleWithoutReplacement(pool, requiredStimulusCount);
-      if (selectedNumbers.length !== requiredStimulusCount ||
-          new Set(selectedNumbers).size !== selectedNumbers.length ||
-          selectedNumbers.some(number => !pool.includes(number))) {
-        throw new Error("STIMULUS_SELECTION_INVALID");
+      const schedule = JSON.parse(listText);
+      const batch = JSON.parse(batchText);
+      if (schedule.sampling_plan_version !== planVersion ||
+          !Array.isArray(schedule.lists) || schedule.lists.length !== 56) {
+        throw new Error("STIMULUS_PLAN_INVALID");
       }
-      const selected = selectedNumbers.map(audioFileForNumber);
-      experimentConfig.practiceAudioFiles = selected.slice(0, maxPracticeAttempts);
-      experimentConfig.audioFiles = selected.slice(maxPracticeAttempts);
-      jsPsych.data.addProperties({
-        stimulus_pool_size: experimentConfig.stimulusPoolSize,
-        stimulus_first_number: experimentConfig.stimulusFirstNumber
-      });
+      const lists = new Map();
+      for (const list of schedule.lists) {
+        const { list_id, condition, list_number, main_stimulus_ids: main,
+          main_selection_order: selection, practice_stimulus_ids: practice } = list;
+        if (!["condition_1", "condition_2"].includes(condition) ||
+            !Number.isInteger(list_number) || list_number < 1 || list_number > 28 ||
+            list_id !== `${planVersion}-c${condition.at(-1)}-${String(list_number).padStart(2, "0")}` ||
+            lists.has(list_id) ||
+            !Array.isArray(main) || main.length !== mainTrialCount ||
+            !Array.isArray(practice) || practice.length !== maxPracticeAttempts ||
+            new Set([...main, ...practice]).size !== requiredStimulusCount ||
+            ![...main, ...practice].every(id => typeof id === "string" && stimulusWorkIds.has(`audio/${id}.mp3`)) ||
+            !Array.isArray(selection) || selection.length !== mainTrialCount ||
+            !main.every(id => selection.includes(id))) {
+          throw new Error("STIMULUS_LIST_INVALID");
+        }
+        lists.set(list_id, list);
+      }
+      if (batch.sampling_plan_version !== planVersion || !Array.isArray(batch.lists) ||
+          new Set(batch.lists).size !== batch.lists.length || !batch.lists.every(id => lists.has(id))) {
+        throw new Error("STIMULUS_BATCH_INVALID");
+      }
+      if (batch.start_number === null || batch.lists.length === 0) throw new Error("BATCH_CLOSED");
+      if (!Number.isInteger(batch.start_number) || batch.start_number < 0 ||
+          batch.start_number + batch.lists.length > counterSize) {
+        throw new Error("STIMULUS_BATCH_RANGE_INVALID");
+      }
+      return { batch, lists };
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  async function selectSessionStimuli() {
+    const { batch, lists } = await loadSchedule();
+    // Only the assigned number survives a same-tab reload. Keep the Connect ID out of storage.
+    const scope = JSON.stringify([dataSavingConfig.experimentID, batch, connectParticipantId]);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope));
+    const key = "ccm-list-" + Array.from(new Uint8Array(digest)).join("-");
+    const cached = sessionStorage.getItem(key);
+    let number;
+    if (cached === null) {
+      // Check storage first. A reload during an uncertain request must not spend another slot.
+      sessionStorage.setItem(key, "pending");
+      number = await retrieveConditionNumber();
+      sessionStorage.setItem(key, String(number));
+    } else {
+      if (cached === "pending") throw new Error("ASSIGNMENT_UNCONFIRMED");
+      if (!/^(0|[1-9][0-9]{0,2})$/.test(cached)) throw new Error("STORED_ASSIGNMENT_INVALID");
+      number = Number(cached);
+    }
+    const index = number - batch.start_number;
+    if (index < 0 || index >= batch.lists.length) throw new Error("BATCH_CLOSED");
+    const list = lists.get(batch.lists[index]);
+    const path = id => `audio/${id}.mp3`;
+    experimentConfig.condition = list.condition;
+    experimentConfig.practiceAudioFiles = list.practice_stimulus_ids.map(path);
+    experimentConfig.audioFiles = list.main_stimulus_ids.map(path);
+    experimentConfig.selectionOrder = list.main_selection_order.map(path);
+    jsPsych.data.addProperties({
+      stimulus_pool_size: experimentConfig.stimulusPoolSize,
+      stimulus_first_number: experimentConfig.stimulusFirstNumber
+    });
   }
 
   function getStimulusWorkId(audioFile) {
@@ -646,6 +703,9 @@
   }
 
   async function retrieveConditionNumber() {
+    if (location.protocol !== "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
+      throw new Error("LOCAL_CONDITION_REQUEST_BLOCKED");
+    }
     if (
       typeof dataSavingConfig.experimentID !== "string" ||
       !/^[A-Za-z0-9]+$/.test(dataSavingConfig.experimentID)
@@ -657,7 +717,7 @@
     const timeout = setTimeout(() => controller.abort(), 30000);
 
     try {
-      // DataPipe must have sequential assignment enabled with two conditions.
+      // DataPipe supplies a sequential slot. The list determines the research condition.
       // Request once: another request would consume the next assignment.
       const response = await fetch("https://pipe.jspsych.org/api/condition/", {
         method: "POST",
@@ -671,7 +731,8 @@
       }
 
       const result = await response.json();
-      if (result?.error != null || ![0, 1].includes(result?.condition)) {
+      if (result?.error != null || !Number.isInteger(result?.condition) ||
+          result.condition < 0 || result.condition >= counterSize) {
         throw new Error("CONDITION_RESPONSE_INVALID");
       }
 
@@ -1494,6 +1555,7 @@
 
   function buildCondition1Trials({
     audioFiles = experimentConfig.audioFiles,
+    selectionOrder = audioFiles,
     phase = "main"
   } = {}) {
     const text = {
@@ -1698,7 +1760,7 @@
 
     const condition1Stimuli =
       audioFiles.map(
-        function (audioFile, index) {
+        function (audioFile) {
           const fileName = audioFile.split("/").pop();
 
           const stimulusId = fileName.replace(
@@ -1709,7 +1771,7 @@
           return {
             audioFile: audioFile,
             stimulusId: stimulusId,
-            sourceIndex: index + 1,
+            sourceIndex: selectionOrder.indexOf(audioFile) + 1,
             ...(phase === "main" ? { workId: getStimulusWorkId(audioFile) } : {})
           };
         }
@@ -2129,13 +2191,9 @@
         collectFamiliarity
       ],
 
-      // Repeat the configured clips to make 30 complete main trials.
-      timeline_variables: phase === "main"
-        ? Array.from({ length: mainTrialCount }, (_, index) =>
-          condition1Stimuli[index % condition1Stimuli.length])
-        : condition1Stimuli,
-
-      randomize_order: true,
+      // The schedule already contains an independent playback shuffle.
+      timeline_variables: condition1Stimuli,
+      randomize_order: false,
 
       repetitions: 1
     };
@@ -2153,6 +2211,7 @@
 
   function buildCondition2Trials({
     audioFiles = experimentConfig.audioFiles,
+    selectionOrder = audioFiles,
     phase = "main"
   } = {}) {
     const text = {
@@ -2326,7 +2385,6 @@
     // Increment this version whenever prompts, anchors, or dimensions change.
     const settings = {
       version: "dimensions_draft_04",
-      randomizeExcerptOrder: true,
 
       // Edit this array to add, remove, or reorder dimensions.
       // Keep IDs stable for wording edits; use a new ID for a new construct.
@@ -2383,7 +2441,6 @@
     };
 
     // 2. READ AND VALIDATE THE EXISTING CONFIGURATION
-    const randomizeOrder = settings.randomizeExcerptOrder;
 
     // Catch configuration mistakes before constructing any trials.
     if (experimentConfig.condition !== "condition_2") {
@@ -2558,7 +2615,7 @@
       }
     };
 
-    const stimuli = audioFiles.map((audioFile, index) => ({
+    const orderedStimuli = audioFiles.map(audioFile => ({
       audioFile: audioFile,
 
       // Example: "audio/0001.mp3" becomes "0001".
@@ -2567,22 +2624,16 @@
         .pop()
         .replace(/\.[^/.]+$/, ""),
 
-      // Original position in audioFiles.
-      sourceIndex: index + 1,
+      // Position before the independent playback shuffle.
+      sourceIndex: selectionOrder.indexOf(audioFile) + 1,
       ...(phase === "main" ? { workId: getStimulusWorkId(audioFile) } : {})
     }));
-
-    const orderedStimuli = randomizeOrder
-      ? jsPsych.randomization.shuffle(stimuli)
-      : stimuli;
 
     // 5. REPEAT: LISTEN -> DIMENSIONS -> FAMILIARITY
     // Each excerpt gets separate trial objects and matching identifiers.
     const trials = [preload];
 
-    const trialCount = phase === "main" ? mainTrialCount : orderedStimuli.length;
-    for (let index = 0; index < trialCount; index++) {
-      const stimulus = orderedStimuli[index % orderedStimuli.length];
+    for (const [index, stimulus] of orderedStimuli.entries()) {
       const metadata = {
         condition: "condition_2",
         phase: phase,
@@ -2653,14 +2704,8 @@
       throw new Error("SESSION_LANGUAGE_INVALID");
     }
 
-    if (!Number.isSafeInteger(experimentConfig.stimulusPoolSize) ||
-        experimentConfig.stimulusPoolSize < requiredStimulusCount ||
-        !Number.isSafeInteger(experimentConfig.stimulusFirstNumber) ||
-        experimentConfig.stimulusFirstNumber < 0 ||
-        !Number.isSafeInteger(experimentConfig.stimulusNumberStep) ||
-        experimentConfig.stimulusNumberStep < 1 ||
-        !Number.isSafeInteger(experimentConfig.stimulusFirstNumber +
-          (experimentConfig.stimulusPoolSize - 1) * experimentConfig.stimulusNumberStep)) {
+    if (experimentConfig.stimulusPoolSize !== 600 || experimentConfig.stimulusFirstNumber !== 1 ||
+        experimentConfig.stimulusNumberStep !== 1) {
       throw new Error("STIMULUS_POOL_CONFIG_INVALID");
     }
   }
@@ -2671,7 +2716,7 @@
       : buildCondition2Trials;
 
     return {
-      timeline: buildTrials({ audioFiles, phase: "main" }),
+      timeline: buildTrials({ audioFiles, selectionOrder: experimentConfig.selectionOrder, phase: "main" }),
       data: { session_number: 1 },
       on_timeline_finish: function () {
         completedSessions = 1;
@@ -3261,11 +3306,14 @@
       if (surveyStartup.failed) throw new Error("SURVEY_STARTUP_FAILED");
       validateSessionConfiguration();
       [bigFiveDataset, gmsiDataset] = await Promise.all([loadBigFive(lang), loadGmsi(lang)]);
-      if (!experimentConfig.skipSessionsForVerification) await selectSessionStimuli();
-      retrievedConditionNumber = await retrieveConditionNumber();
-      experimentConfig.condition = retrievedConditionNumber === 0
-        ? "condition_1"
-        : "condition_2";
+      if (experimentConfig.skipSessionsForVerification) {
+        if (!["condition_1", "condition_2"].includes(experimentConfig.verificationCondition)) {
+          throw new Error("VERIFICATION_CONDITION_INVALID");
+        }
+        experimentConfig.condition = experimentConfig.verificationCondition;
+      } else {
+        await selectSessionStimuli();
+      }
       jsPsych.data.addProperties({ condition: experimentConfig.condition });
 
       if (!experimentConfig.skipSessionsForVerification && experimentConfig.condition === "condition_1") {
@@ -3301,6 +3349,12 @@
 
       await jsPsych.run(timeline);
     } catch (error) {
+      if (error.message === "BATCH_CLOSED") {
+        surveyStartup.fail(sessionId, lang === "eng"
+          ? "There are no available survey places in this batch. Please contact ben701@kaist.ac.kr."
+          : "현재 참여 가능한 설문 자리가 없습니다. ben701@kaist.ac.kr로 문의해 주세요.");
+        return;
+      }
       surveyStartup.fail(sessionId);
       throw error;
     }

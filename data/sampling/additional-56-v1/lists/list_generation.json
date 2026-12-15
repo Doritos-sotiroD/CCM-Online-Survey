@@ -1,0 +1,46 @@
+{
+  "sampling_plan_version": "ccm-additional-56-v1",
+  "list_generation_version": "weighted-lists-v1",
+  "stage": "participant_lists_generated",
+  "sources": {
+    "plan.json": {
+      "sha256": "bc7ca717385dcccf6f22ee1588748328d2a2dabb43d38d7de4fed45c8e2a07c3"
+    },
+    "baseline_counts.csv": {
+      "sha256": "e1517683ead9d2456382cd7aaaf2b184bc1ddfbd9276020977c21f6f0a77878d"
+    },
+    "response_quotas.csv": {
+      "sha256": "047428fea1ab9550510fa5ea1e9a10fe278a1f5ffae2197295dfffe2f36523db"
+    }
+  },
+  "outputs": {
+    "participant_lists.json": {
+      "lists": 56,
+      "sha256": "52fdbbf7959f898d20f4361fe3645c6b60d571de32bcee5febde34d183c4cdb1"
+    },
+    "participant_lists.csv": {
+      "rows": 1848,
+      "sha256": "51765f25314b0a029bf079d125ba1a1c75d4a1cd4ff52a98b4fafa97326bb9da"
+    }
+  },
+  "conditions": {
+    "condition_1": {
+      "lists": 28,
+      "main_evaluations": 840,
+      "practice_presentations": 84,
+      "forced_main_inclusions": 35,
+      "quota_counts_match": true,
+      "remaining_quota": 0,
+      "cowen_main_evaluations": 154
+    },
+    "condition_2": {
+      "lists": 28,
+      "main_evaluations": 840,
+      "practice_presentations": 84,
+      "forced_main_inclusions": 32,
+      "quota_counts_match": true,
+      "remaining_quota": 0,
+      "cowen_main_evaluations": 150
+    }
+  }
+}

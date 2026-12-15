@@ -21,6 +21,13 @@ const datasets = Object.fromEntries(await Promise.all(["en", "ko"].map(async lan
   language, JSON.parse(await readFile(new URL(`../questionnaires/bigfive/data/${language}.json`, import.meta.url), "utf8"))
 ])));
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+const listFolder = new URL("../data/sampling/additional-56-v1/lists/", import.meta.url);
+const schedule = JSON.parse(await readFile(new URL("participant_lists.json", listFolder), "utf8"));
+const byId = new Map(schedule.lists.map(list => [list.list_id, list]));
+const initialOrder = ["condition_1","condition_2"].map(condition =>
+  schedule.lists.filter(list => list.condition === condition).map(list => list.list_id));
+const testBatch = {sampling_plan_version:schedule.sampling_plan_version, start_number:40,
+  lists:initialOrder[0].flatMap((id,i) => [id,initialOrder[1][i]])};
 const emotionVocabularies = Object.fromEntries(await Promise.all(["kor", "eng"].map(async language => [
   language, parseEmotionVocabulary(await readFile(new URL(`../emotion/${language === "kor" ? "korean" : "english"}_emotion_list.txt`, import.meta.url), "utf8"), language)
 ])));
@@ -397,7 +404,7 @@ class DataCollection {
 }
 function makeApp({language="kor", condition=0, skip=true, upload, archive=createResultsZip, startup,
   search = "?participantId=%300TestConnectAbC", poolSize, metadataCsv,
-  sample=(pool,count)=>pool.slice(0,count), shuffle=array=>[...array],
+  batch=testBatch, lists=schedule, number=40+condition, storage=new Map(),
   loadEmotions=async language => emotionVocabularies[language], loadEmotionStyles=async () => {},
   getAudioPlayer=async () => {throw new Error("TEST_UNEXPECTED_AUDIO_REQUEST");},
   load=async language => structuredClone(datasets[language === "eng" ? "en" : "ko"]),
@@ -408,7 +415,7 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
   const display = {innerHTML:"", textContent:"", dataset:{}, querySelector(selector){assert(selector.slice(1) in nodes);return nodes[selector.slice(1)];}};
   const state = {rows:[], properties:{}, requests:[], timers:new Map(), nextTimer:0, display, nodes, metadataRequests:0, samplingRequests:[], runs:0, now:0, archives:[], revokedUrls:[], emotionLanguages:[], emotionStyleRequests:0};
   const jsPsych = {
-    randomization: {randomID:() => sessionId, sampleWithoutReplacement:(pool, count) => {state.samplingRequests.push({size:pool.length,count});return sample(pool,count);}, shuffle},
+    randomization: {randomID:() => sessionId, sampleWithoutReplacement:assert.fail, shuffle:assert.fail},
     data: {addProperties(fields){Object.assign(state.properties,fields);for (const row of state.rows) Object.assign(row,fields);}, get:() => new DataCollection(state.rows)},
     getDisplayElement:() => state.display, run:timeline => {state.timeline=timeline;state.runs++;},
     pluginAPI:{getAudioPlayer,audioContext() {}},
@@ -429,7 +436,8 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
     URL:{createObjectURL(blob){state.archives.push(blob);return `blob:TEST_${state.archives.length}`;},revokeObjectURL(url){state.revokedUrls.push(url);}},
     surveyStartup:startup ?? {language,computerAllowed:true,failed:false,stylesReady:Promise.resolve(),complete(){},fail(id){context.document.body.textContent="STARTUP_FAILED " + id;}},
     AbortController, TextEncoder, URLSearchParams, Date,
-    location:{protocol:"http:",search}, document:{body:{}}, console,
+    location:{protocol:"https:",hostname:"survey.test",search}, document:{body:{}}, console, crypto,
+    sessionStorage:{getItem:key=>storage.get(key) ?? null, setItem:(key,value)=>storage.set(key,value)},
     setTimeout:(callback, delay) => {const id=++state.nextTimer;state.timers.set(id,{callback,delay});return id;},
     clearTimeout:id => state.timers.delete(id),
     fetch:async (url, options) => {
@@ -439,7 +447,16 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
           ? "stimulus_id,work_id\n" + Array.from({length:poolSize === undefined ? 600 : poolSize},(_, i) => `${String(i+1).padStart(4,"0")},WORK_${i+1}`).join("\n")
           : metadataCsv};
       }
-      if (url === "https://pipe.jspsych.org/api/condition/") return {status:200,json:async () => ({condition})};
+      if (url.startsWith("data/sampling/additional-56-v1/lists/")) {
+        assert.equal(options.cache,"no-store");
+        const files = {"participant_lists.json":lists,"batch.json":batch};
+        assert(Object.hasOwn(files,url.split("/").at(-1)));
+        return {ok:true,text:async()=>JSON.stringify(files[url.split("/").at(-1)])};
+      }
+      if (url === "https://pipe.jspsych.org/api/condition/") {
+        state.samplingRequests.push(url);
+        return {status:200,json:async () => ({condition:number})};
+      }
       assert.equal(url, "https://pipe.jspsych.org/api/data/");
       state.requests.push({body:options.body, parsed:JSON.parse(options.body)});
       assert.equal(options.credentials,"omit");
@@ -455,6 +472,7 @@ function makeApp({language="kor", condition=0, skip=true, upload, archive=create
   const app = context.app;
   state.currentAudioFile = "audio/0020.mp3";
   app.experimentConfig.skipSessionsForVerification = skip;
+  app.experimentConfig.verificationCondition = condition === 0 ? "condition_1" : "condition_2";
   if (poolSize !== undefined) app.experimentConfig.stimulusPoolSize = poolSize;
   return {app,state,context};
 }
@@ -819,39 +837,129 @@ test("both conditions go from one main session directly to Gold-MSI and Big Five
   }
 });
 
-test("startup samples 33 distinct numbers from all 600 clips and reserves disjoint 3/30 batches", async () => {
-  for (const condition of [0,1]) for (const reverse of [false,true]) {
-    const {app,state} = makeApp({condition,skip:false,sample:(pool,count)=>{
-      assert.deepEqual(Array.from(pool),Array.from({length:600},(_,i)=>i+1));
-      return reverse ? pool.slice(-count).reverse() : pool.slice(0,count);
-    }});
+test("all 56 concurrent starts use the frozen playback order, practice clips and original source positions", async () => {
+  const batch = {...testBatch,start_number:123};
+  const selected = await Promise.all(batch.lists.map(async (id,i) => {
+    const list = byId.get(id);
+    const {app,state} = makeApp({skip:false,batch,number:123+i});
     await app.startExperiment();
-    assert.deepEqual(state.samplingRequests,[{size:600,count:33}]);
+    assert.equal(state.samplingRequests.length,1);
+    assert.equal(state.properties.condition,list.condition);
     assert.equal(state.properties.stimulus_pool_size,600);
     assert.equal(state.properties.stimulus_first_number,1);
+    const audio = sid => `audio/${sid}.mp3`;
     const {practiceAudioFiles,audioFiles} = app.experimentConfig;
-    assert.deepEqual([practiceAudioFiles.length,audioFiles.length],[3,30]);
-    assert.equal(new Set([...practiceAudioFiles,...audioFiles]).size,33);
-    assert.deepEqual(Array.from(practiceAudioFiles),reverse
-      ? ["audio/0600.mp3","audio/0599.mp3","audio/0598.mp3"]
-      : ["audio/0001.mp3","audio/0002.mp3","audio/0003.mp3"]);
-    assert.equal(audioFiles[0],reverse ? "audio/0597.mp3" : "audio/0004.mp3");
-    assert.equal(audioFiles.at(-1),reverse ? "audio/0568.mp3" : "audio/0033.mp3");
-    assert(![...practiceAudioFiles,...audioFiles].includes("audio/practice.mp3"));
-    const instructionsPosition = state.timeline.findIndex(trial=>trial.data?.task === "instructions");
-    assert.deepEqual(Array.from(state.timeline[instructionsPosition + 1].audio),Array.from(practiceAudioFiles));
-    const mainTrials = getMainSession(state).timeline;
-    assert.deepEqual(Array.from(mainTrials[0].audio),Array.from(audioFiles));
-    if (condition === 0) {
-      assert.equal(mainTrials[1].timeline_variables.length,30);
-      assert.equal(mainTrials[1].timeline_variables[0].stimulusId,reverse ? "0597" : "0004");
-      assert.equal(mainTrials[1].timeline_variables[0].workId,reverse ? "WORK_597" : "WORK_4");
+    assert.deepEqual(Array.from(practiceAudioFiles),list.practice_stimulus_ids.map(audio));
+    assert.deepEqual(Array.from(audioFiles),list.main_stimulus_ids.map(audio));
+    const instructions = state.timeline.findIndex(trial=>trial.data?.task === "instructions");
+    assert.deepEqual(Array.from(state.timeline[instructions+1].audio),Array.from(practiceAudioFiles));
+    const trials = getMainSession(state).timeline;
+    assert.deepEqual(Array.from(trials[0].audio),Array.from(audioFiles));
+    const main = list.condition === "condition_1"
+      ? Array.from(trials[1].timeline_variables,row=>[row.stimulusId,row.sourceIndex,row.workId])
+      : Array.from(trials.filter(row=>row.data?.task==="excerpt_listening"),
+          ({data})=>[data.stimulus_id,data.source_index,data.work_id]);
+    assert.deepEqual(main,list.main_stimulus_ids.map(sid=>
+      [sid,list.main_selection_order.indexOf(sid)+1,"WORK_"+Number(sid)]));
+    return id;
+  }));
+  assert.equal(new Set(selected).size,56);
+  assert(selected.every((id,i)=>byId.get(id).condition === (i%2 ? "condition_2" : "condition_1")));
+});
+
+test("replacement slots can all belong to one condition and cannot wrap", async () => {
+  const batch = {...testBatch,start_number:998,lists:initialOrder[1].slice(-2)};
+  for (const number of [997,998,999,0]) {
+    const {app,state,context} = makeApp({skip:false,number,batch});
+    await app.startExperiment();
+    if (number >= 998) {
+      assert.equal(state.properties.condition,"condition_2");
+      assert.equal(state.runs,1);
     } else {
-      assert.equal(mainTrials.length,1 + 30 * 3);
-      assert.equal(mainTrials[1].data.stimulus_id,reverse ? "0597" : "0004");
-      assert.equal(mainTrials[1].data.work_id,reverse ? "WORK_597" : "WORK_4");
+      assert.equal(state.runs,0);
+      assert.match(context.document.body.textContent,/STARTUP_FAILED/);
     }
+    assert.equal(state.requests.length,0);
   }
+  for (const number of [1000,-1,"998",null,998.5]) {
+    const {app,state} = makeApp({skip:false,number,batch});
+    await assert.rejects(app.startExperiment(),/CONDITION_RESPONSE_INVALID/);
+    assert.equal(state.runs,0);
+    assert.equal(state.samplingRequests.length,1);
+  }
+});
+
+test("a same-tab refresh reuses the number only for the same participant and batch", async () => {
+  const storage = new Map();
+  const first = makeApp({skip:false,number:45,storage});
+  await first.app.startExperiment();
+  const again = makeApp({skip:false,number:46,storage});
+  await again.app.startExperiment();
+  assert.equal(again.state.samplingRequests.length,0);
+  assert.deepEqual(Array.from(again.app.experimentConfig.audioFiles),Array.from(first.app.experimentConfig.audioFiles));
+  assert(!JSON.stringify([...storage]).includes(connectId));
+  for (const opts of [{search:"?participantId=AnotherTest"}, {batch:{...testBatch,start_number:43}}]) {
+    const next = makeApp({skip:false,number:46,storage,...opts});
+    await next.app.startExperiment();
+    assert.equal(next.state.samplingRequests.length,1);
+  }
+});
+
+test("unavailable storage and interrupted requests cannot consume extra numbers on refresh", async () => {
+  const blocked = makeApp({skip:false});
+  blocked.context.sessionStorage.setItem = () => { throw new Error("Storage blocked"); };
+  await assert.rejects(blocked.app.startExperiment(),/Storage blocked/);
+  assert.equal(blocked.state.samplingRequests.length,0);
+  const storage = new Map();
+  const first = makeApp({skip:false,storage});
+  const fetch = first.context.fetch;
+  first.context.fetch = async (url,options) => {
+    const response = await fetch(url,options);
+    if (url.endsWith("/condition/")) throw new Error("Connection lost");
+    return response;
+  };
+  await assert.rejects(first.app.startExperiment(),/Connection lost/);
+  assert.equal(first.state.samplingRequests.length,1);
+  const reload = makeApp({skip:false,storage});
+  await assert.rejects(reload.app.startExperiment(),/ASSIGNMENT_UNCONFIRMED/);
+  assert.equal(reload.state.samplingRequests.length,0);
+  assert.equal(reload.state.runs,0);
+});
+
+test("closed batches, invalid schedules and local previews consume no numbers", async () => {
+  for (const batch of [{...testBatch,start_number:null},{...testBatch,lists:[]}]) {
+    const {startup,status} = startupHarness("eng");
+    const {app,state} = makeApp({skip:false,batch,startup});
+    startup.stylesLoaded();
+    await app.startExperiment();
+    assert.match(status.textContent,/no available survey places/);
+    assert.equal(state.runs,0);
+    assert.equal(state.samplingRequests.length,0);
+  }
+  for (const changes of [{start_number:950},{start_number:-1},{lists:["bad"]},
+    {lists:[testBatch.lists[0],testBatch.lists[0]]},{sampling_plan_version:"other"}]) {
+    const {app,state} = makeApp({skip:false,batch:{...testBatch,...changes}});
+    await assert.rejects(app.startExperiment(),/STIMULUS_BATCH/);
+    assert.equal(state.samplingRequests.length,0);
+  }
+  for (const mutate of [
+    row=>row.practice_stimulus_ids[0]=row.main_stimulus_ids[1],
+    row=>row.main_stimulus_ids.pop(),
+    row=>row.main_selection_order[0]="0601",
+    row=>row.main_stimulus_ids[0]=row.main_stimulus_ids[1],
+    row=>row.condition="condition_3",
+    row=>row.practice_stimulus_ids[1]="0601"
+  ]) {
+    const lists = structuredClone(schedule);
+    mutate(lists.lists.at(-1));
+    const {app,state} = makeApp({skip:false,lists});
+    await assert.rejects(app.startExperiment(),/STIMULUS_LIST_INVALID/);
+    assert.equal(state.samplingRequests.length,0);
+  }
+  const local = makeApp({skip:false});
+  local.context.location.hostname="localhost";
+  await assert.rejects(local.app.startExperiment(),/LOCAL_CONDITION_REQUEST_BLOCKED/);
+  assert.equal(local.state.samplingRequests.length,0);
 });
 
 test("practice uses one fresh reserved clip per attempt, permits early exit and disables a fourth attempt", async () => {
@@ -908,8 +1016,7 @@ test("all 600 runtime clips have metadata and both conditions retain the new wor
   const metadataCsv = await readFile(new URL("../audio/Cowen_metadata.csv",import.meta.url),"utf8");
   const expected = Array.from({length:600},(_,i)=>`${String(i+1).padStart(4,"0")}.mp3`);
   for (const condition of [0,1]) {
-    const {app,state} = makeApp({condition,skip:false,metadataCsv,
-      sample:(pool,count)=>condition === 0 ? pool.slice(0,count) : pool.slice(-count)});
+    const {app,state} = makeApp({condition,skip:false,metadataCsv});
     assert.equal(app.experimentConfig.stimulusPoolSize,600);
     const workIds = app.parseStimulusMetadata(metadataCsv);
     assert.deepEqual([...workIds.keys()].sort(),expected);
@@ -924,10 +1031,7 @@ test("all 600 runtime clips have metadata and both conditions retain the new wor
   await Promise.all(expected.map(filename=>access(new URL(`../audio/${filename}`,import.meta.url))));
 });
 
-test("undersized pools, invalid sampling and overlapping practice clips fail explicitly", async () => {
-  const minimum = makeApp({skip:false,poolSize:33});
-  await minimum.app.startExperiment();
-  assert.deepEqual(minimum.state.samplingRequests,[{size:33,count:33}]);
+test("incompatible pools and overlapping practice clips fail explicitly", async () => {
   const undersized = makeApp({skip:false,poolSize:32});
   await assert.rejects(undersized.app.startExperiment(),/STIMULUS_POOL_CONFIG_INVALID/);
   assert.equal(undersized.state.runs,0);
@@ -938,21 +1042,10 @@ test("undersized pools, invalid sampling and overlapping practice clips fail exp
     assert.equal(state.metadataRequests,0);
     assert.equal(state.runs,0);
   }
-  const missingMetadata = makeApp({skip:false});
-  missingMetadata.app.experimentConfig.stimulusFirstNumber = 2;
+  const missingMetadata = makeApp({skip:false,metadataCsv:"stimulus_id,work_id\n0001,WORK_1"});
   await assert.rejects(missingMetadata.app.startExperiment(),/STIMULUS_METADATA_MISSING_CLIP/);
   assert.equal(missingMetadata.state.runs,0);
-  for (const sample of [
-    (pool,count)=>pool.slice(0,count - 1),
-    (pool,count)=>Array(count).fill(pool[0]),
-    (pool,count)=>[0,...pool.slice(1,count)],
-    (pool,count)=>[601,...pool.slice(1,count)],
-    (pool,count)=>[1.5,...pool.slice(1,count)]
-  ]) {
-    const {app,state} = makeApp({skip:false,sample});
-    await assert.rejects(app.startExperiment(),/STIMULUS_SELECTION_INVALID/);
-    assert.equal(state.runs,0);
-  }
+  assert.equal(missingMetadata.state.samplingRequests.length,0);
   for (const condition of [0,1]) {
     const {app} = makeApp({condition,skip:false});
     await app.startExperiment();
@@ -1100,7 +1193,7 @@ test("normal runs export 30 music trials for either condition and preserve raw J
 
 test("main response counters follow presentation order and match within each of the 30 clips", async () => {
   for (const condition of [0,1]) for (const language of ["kor","eng"]) {
-    const {app,state,context} = makeApp({condition,language,skip:false,shuffle:array=>[...array].reverse()});
+    const {app,state,context} = makeApp({condition,language,skip:false});
     await app.startExperiment();
     const {display, document, counters} = createEmotionDom();
     state.display = display;
@@ -1109,11 +1202,11 @@ test("main response counters follow presentation order and match within each of 
 
     const trials = getMainSession(state).timeline;
     if (condition === 0) {
-      assert.equal(trials[1].randomize_order,true);
+      assert.equal(trials[1].randomize_order,false);
       assert.throws(()=>trials[1].timeline[2].on_load(),/TRIAL_COUNTER_INVALID/);
     } else {
-      // Shuffling changes source positions; the first displayed clip is still 1/30.
-      assert.equal(trials[1].data.source_index,30);
+      const list = byId.get(testBatch.lists[condition]);
+      assert.equal(trials[1].data.source_index,list.main_selection_order.indexOf(list.main_stimulus_ids[0])+1);
     }
     for (let index=0;index<30;index++) {
       const [listening,emotion,familiarity] = condition === 0
@@ -1697,8 +1790,15 @@ function visibleTranslationText(value) {
 }
 
 test("Korean screen definitions preserve approved wording and expanded GMSI in both conditions", async () => {
+  // The approved screen hashes include the audio stimulus URLs from the original test fixture.
+  const lists = structuredClone(schedule);
+  const ids = Array.from({length:33},(_,i)=>String(i+1).padStart(4,"0"));
+  for (const list of lists.lists.filter(list=>list.list_number === 1)) {
+    list.practice_stimulus_ids = ids.slice(0,3);
+    list.main_selection_order = list.main_stimulus_ids = ids.slice(3);
+  }
   for (const condition of [0, 1]) {
-    const {app, state} = makeApp({language:"kor", condition, skip:false});
+    const {app, state} = makeApp({language:"kor", condition, skip:false,lists});
     await app.startExperiment();
     const definitions = translationScreenDefinitions(state);
     const hash = createHash("sha256").update(JSON.stringify(definitions)).digest("hex");

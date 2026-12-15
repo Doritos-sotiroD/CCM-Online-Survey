@@ -1,0 +1,3 @@
+# Frozen schedules and aggregate inputs have byte-level checksums.
+*.csv -text
+*.json -text whitespace=cr-at-eol
