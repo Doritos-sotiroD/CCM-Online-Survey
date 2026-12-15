@@ -3,8 +3,9 @@
 Use the same Connect link throughout. The [lists folder](../data/sampling/additional-56-v1/lists/)
 contains [all 56 lists](../data/sampling/additional-56-v1/lists/participant_lists.csv)
 and [batch.json](../data/sampling/additional-56-v1/lists/batch.json).
-Only `batch.json` changes between rounds. The checked-in starting batch is
-**closed** until you prepare it. No survey code edits are needed during recruitment.
+Only `batch.json` changes between rounds. The first counter check consumed
+**1**, so the first batch uses **2 through 57**. Initial setup is complete.
+Do not run `--initial --activate` again or make test requests against the live counter.
 
 ## Before opening Connect
 
@@ -12,22 +13,14 @@ Only `batch.json` changes between rounds. The checked-in starting batch is
    and the Connect completion link in `index.html` against the intended project.
    Retire the earlier survey before sharing this counter. Verify that normal
    listening is enabled and the six existing uploads are accepted.
-2. Enable [sequential assignment in DataPipe](https://pipe.jspsych.org/docs/experiments/conditions)
-   and set its number of conditions to **1,000**. Verify the setting was saved.
+2. Keep [sequential assignment in DataPipe](https://pipe.jspsych.org/docs/experiments/conditions)
+   set to **1,000**.
    This gives the survey a long sequence of numbers. The lists still define
    only two research conditions. Never change the setting during collection.
-3. Run the first command from the project root for an offline check. Run the
-   second once when ready to prepare the live batch.
-
-```powershell
-python tools/prepare_next_batch.py --initial
-python tools/prepare_next_batch.py --initial --activate
-```
-
-4. Publish the prepared survey and check the served `batch.json` directly
+3. Publish the prepared survey and check the served `batch.json` directly
    against the local file before opening Connect. Loading the survey itself
    can consume a number. Do not run other tests against this DataPipe counter.
-5. For example, open **48 places** on Connect first. This leaves eight extra
+4. For example, open **48 places** on Connect first. This leaves eight extra
    starts for dropouts. Pause if the batch runs out sooner.
 
 ## Between rounds

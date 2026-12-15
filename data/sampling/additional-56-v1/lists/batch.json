@@ -1,6 +1,6 @@
 {
   "sampling_plan_version": "ccm-additional-56-v1",
-  "start_number": null,
+  "start_number": 2,
   "lists": [
     "ccm-additional-56-v1-c1-16",
     "ccm-additional-56-v1-c2-06",

@@ -44,8 +44,8 @@ python -m http.server 8765 --bind 127.0.0.1
 ```
 
 Open <http://127.0.0.1:8765/?participantId=TESTLOCAL> to check startup.
-The initial batch is closed. The page also blocks live counter requests on
-localhost and HTTP. For a questionnaire preview in an isolated copy, intercept
+The page blocks live counter requests on localhost and HTTP.
+For a questionnaire preview in an isolated copy, intercept
 all uploads and use the verification toggle below. For a full listening check,
 use the Node tests or an isolated HTTPS test origin with an in-memory active
 batch and all DataPipe requests intercepted. Opening the real participant URL
