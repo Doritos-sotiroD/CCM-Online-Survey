@@ -627,7 +627,9 @@
       }
 
       const schedule = JSON.parse(listText);
-      const batch = JSON.parse(batchText);
+      // Keep the original batch unchanged in the session storage key. Appending
+      // replacements must not make an existing participant request a new number.
+      const { reissue_start_number: reissueStart, reissue_lists: reissues = [], ...batch } = JSON.parse(batchText);
       if (schedule.sampling_plan_version !== planVersion ||
           !Array.isArray(schedule.lists) || schedule.lists.length !== 56) {
         throw new Error("STIMULUS_PLAN_INVALID");
@@ -655,18 +657,28 @@
         throw new Error("STIMULUS_BATCH_INVALID");
       }
       if (batch.start_number === null || batch.lists.length === 0) throw new Error("BATCH_CLOSED");
+      if (!Array.isArray(reissues) || new Set(reissues).size !== reissues.length ||
+          !reissues.every(id => batch.lists.includes(id))) {
+        throw new Error("STIMULUS_BATCH_REISSUES_INVALID");
+      }
+      const end = batch.start_number + batch.lists.length;
       if (!Number.isInteger(batch.start_number) || batch.start_number < 0 ||
-          batch.start_number + batch.lists.length > counterSize) {
+          end > counterSize || (reissues.length > 0 &&
+            (!Number.isInteger(reissueStart) || reissueStart < end ||
+             reissueStart + reissues.length > counterSize))) {
         throw new Error("STIMULUS_BATCH_RANGE_INVALID");
       }
-      return { batch, lists };
+      // Leave any counter numbers between the two ranges unassigned.
+      const assignments = new Map(batch.lists.map((id, i) => [batch.start_number + i, id]));
+      reissues.forEach((id, i) => assignments.set(reissueStart + i, id));
+      return { batch, lists, assignments };
     } finally {
       clearTimeout(timeout);
     }
   }
 
   async function selectSessionStimuli() {
-    const { batch, lists } = await loadSchedule();
+    const { batch, lists, assignments } = await loadSchedule();
     // Only the assigned number survives a same-tab reload. Keep the Connect ID out of storage.
     const scope = JSON.stringify([dataSavingConfig.experimentID, batch, connectParticipantId]);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope));
@@ -683,9 +695,8 @@
       if (!/^(0|[1-9][0-9]{0,2})$/.test(cached)) throw new Error("STORED_ASSIGNMENT_INVALID");
       number = Number(cached);
     }
-    const index = number - batch.start_number;
-    if (index < 0 || index >= batch.lists.length) throw new Error("BATCH_CLOSED");
-    const list = lists.get(batch.lists[index]);
+    if (!assignments.has(number)) throw new Error("BATCH_CLOSED");
+    const list = lists.get(assignments.get(number));
     const path = id => `audio/${id}.mp3`;
     experimentConfig.condition = list.condition;
     experimentConfig.datapipeConditionNumber = number;

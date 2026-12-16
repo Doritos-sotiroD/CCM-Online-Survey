@@ -867,6 +867,41 @@ test("all 56 concurrent starts use the frozen playback order, practice clips and
   assert(selected.every((id,i)=>byId.get(id).condition === (i%2 ? "condition_2" : "condition_1")));
 });
 
+test("appending reissues preserves same-tab assignments and uses only the specified lists", async () => {
+  const original = {...testBatch,start_number:2};
+  const sources = [37,54,11,40,25,43];
+  const batch = {...original,reissue_start_number:65,
+    reissue_lists:sources.map(n=>original.lists[n-original.start_number])};
+  const storage = new Map();
+  const first = makeApp({skip:false,number:40,batch:original,storage});
+  await first.app.startExperiment();
+  const refresh = makeApp({skip:false,number:65,batch,storage});
+  await refresh.app.startExperiment();
+  assert.equal(refresh.state.samplingRequests.length,0);
+  assert.equal(refresh.app.experimentConfig.datapipeConditionNumber,40);
+  assert.deepEqual(Array.from(refresh.app.experimentConfig.audioFiles),
+                   Array.from(first.app.experimentConfig.audioFiles));
+  for (const number of [...sources,57,65,66,67,68,69,70]) {
+    const source = number < 65 ? number : sources[number-65];
+    const {app,state} = makeApp({skip:false,number,batch});
+    await app.startExperiment();
+    const selected = byId.get(original.lists[source-original.start_number]);
+    assert.equal(state.runs,1);
+    assert.equal(state.properties.condition,selected.condition);
+    if (number >= 65) assert.equal(selected.condition, [66,68].includes(number) ? "condition_1" : "condition_2");
+    assert.equal(app.experimentConfig.datapipeConditionNumber,number);
+    assert.equal(app.experimentConfig.listNumber,selected.list_number);
+    assert.equal(app.experimentConfig.condition,selected.condition);
+    assert.deepEqual(Array.from(app.experimentConfig.audioFiles),
+                     selected.main_stimulus_ids.map(id => `audio/${id}.mp3`));
+  }
+  for (const number of [58,59,60,61,62,63,64,71]) {
+    const closed = makeApp({skip:false,number,batch});
+    await closed.app.startExperiment();
+    assert.equal(closed.state.runs,0);
+  }
+});
+
 test("replacement slots can all belong to one condition and cannot wrap", async () => {
   const batch = {...testBatch,start_number:998,lists:initialOrder[1].slice(-2)};
   for (const number of [997,998,999,0]) {
@@ -937,6 +972,10 @@ test("closed batches, invalid schedules and local previews consume no numbers", 
     assert.equal(state.samplingRequests.length,0);
   }
   for (const changes of [{start_number:950},{start_number:-1},{lists:["bad"]},
+    {reissue_lists:["bad"]},{reissue_lists:[testBatch.lists[0],testBatch.lists[0]]},
+    {reissue_lists:[testBatch.lists[0]]},
+    {reissue_start_number:95,reissue_lists:[testBatch.lists[0]]},
+    {reissue_start_number:999,reissue_lists:testBatch.lists.slice(0,2)},
     {lists:[testBatch.lists[0],testBatch.lists[0]]},{sampling_plan_version:"other"}]) {
     const {app,state} = makeApp({skip:false,batch:{...testBatch,...changes}});
     await assert.rejects(app.startExperiment(),/STIMULUS_BATCH/);

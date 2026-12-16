@@ -113,6 +113,29 @@ class BatchTests(unittest.TestCase):
         self.assertIsNone(closed["start_number"])
         self.assertEqual(self.probe.call_count, 3)
 
+    def test_unused_reissue_stays_first_when_preparing_next_batch(self):
+        current = {**self.initial, "start_number": 2, "reissue_start_number": 65}
+        current["reissue_lists"] = [self.order[52], self.order[35]]
+        self.batch.write_text(json.dumps(current), encoding="utf-8")
+        self.submit(52, attempt=65)
+        self.submit(1)
+        second = self.run_batch(66)
+        self.assertEqual(second["start_number"], 67)
+        self.assertEqual(second["lists"][0], self.order[35])
+        self.assertEqual(set(second["lists"]), set(self.order) - {self.order[52], self.order[1]})
+        self.assertEqual(len(second["lists"]), 54)
+        self.assertNotIn("reissue_lists", second)
+        self.assertNotIn("reissue_start_number", second)
+
+    def test_invalid_reissue_range_fails_before_probe(self):
+        for start in (None, 57, 65.5, 999):
+            current = {**self.initial, "start_number": 2, "reissue_start_number": start,
+                       "reissue_lists": [self.order[52], self.order[35]]}
+            self.batch.write_text(json.dumps(current), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid reissue range"):
+                self.run_batch()
+        self.probe.assert_not_called()
+
     def test_missing_file_stops_before_activation(self):
         self.run_batch(10, initial=True)
         self.submit(0, omit="_connect.csv")

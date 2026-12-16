@@ -4,7 +4,8 @@ Browser-based jsPsych experiment for evaluating emotions elicited by CCM.
 Start with **[index.html](index.html)** for the website, configuration, and experiment timeline.
 
 This branch uses **56 prepared lists, 28 per condition**. The first batch is
-configured for DataPipe numbers **2 through 57**. Follow the
+configured for DataPipe numbers **2 through 57**, with six reissues at
+**65 through 70**. The counter check used **64**. Follow the
 [batch instructions](docs/weighted-sampling.md) before opening Connect and between rounds.
 
 Gold-MSI collects the General and Emotion scales as 23 unique items on pages

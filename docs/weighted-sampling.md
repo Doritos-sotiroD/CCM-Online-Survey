@@ -4,7 +4,9 @@ Use the same Connect link throughout. The [lists folder](../data/sampling/additi
 contains [all 56 lists](../data/sampling/additional-56-v1/lists/participant_lists.csv)
 and [batch.json](../data/sampling/additional-56-v1/lists/batch.json).
 Only `batch.json` changes between rounds. The first counter check consumed
-**1**, so the first batch uses **2 through 57**. Initial setup is complete.
+**1**, so the original assignments use **2 through 57**. The replacement
+check on 2026-12-16 at 20:14:15 KST consumed **64**, leaving **65 through 70**
+for the six reissues. Initial setup is complete.
 Do not run `--initial --activate` again or make test requests against the live counter.
 
 ## Before opening Connect
@@ -53,6 +55,26 @@ python tools/prepare_next_batch.py --results 'C:\Study\additional-results' --act
    without contacting DataPipe. Keep Connect closed.
 
 ## How assignment works
+
+The first batch keeps the original slots 2–57. Its optional `reissue_lists`
+array begins at `reissue_start_number`. Slots 58–64 are closed in this
+configuration. Each list determines the research condition. Counters 69
+and 70 both use condition 2 to cover all four remaining condition 2 lists.
+
+| DataPipe counter | Condition | List | Original counter |
+| --- | --- | --- | --- |
+| 65 | 2 | 11 | 37 |
+| 66 | 1 | 10 | 54 |
+| 67 | 2 | 23 | 11 |
+| 68 | 1 | 5 | 40 |
+| 69 | 2 | 4 | 25 |
+| 70 | 2 | 10 | 43 |
+
+Appending reissues preserves the original same-tab assignment key.
+Publish the updated `index.html` and `batch.json` together. Check the served
+files before opening replacements. Any further condition request consumes
+a slot, including a test or an incomplete attempt.
+Exclude rejected exports when reconciling valid completions in later rounds.
 
 The first batch alternates conditions 1 and 2. Within each condition the
 prepared list IDs are shuffled once using `20261215:<condition>:distribution`.

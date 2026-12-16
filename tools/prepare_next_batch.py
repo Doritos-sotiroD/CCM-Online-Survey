@@ -138,6 +138,15 @@ def prepare(results, activate):
             len(set(current["lists"])) == len(current["lists"]) and set(current["lists"]) <= records.keys(),
             "Invalid current batch.")
     previous = current["start_number"]
+    reissues = current.get("reissue_lists", [])
+    require(isinstance(reissues, list) and all(key in current["lists"] for key in reissues)
+            and len(set(reissues)) == len(reissues) and (not reissues or previous is not None),
+            "Invalid reissue lists.")
+    reissue_start = current.get("reissue_start_number")
+    if reissues:
+        require(type(previous) is int and type(reissue_start) is int and
+                previous + len(current["lists"]) <= reissue_start and
+                reissue_start + len(reissues) <= COUNTER_SIZE, "Invalid reissue range.")
     if results is None:
         require(previous is None and set(current["lists"]) == records.keys(),
                 "Initial setup is only valid before recruitment.")
@@ -170,8 +179,14 @@ def prepare(results, activate):
         require(start + len(remaining) <= COUNTER_SIZE, "Batch would cross the counter limit.")
         if previous is not None:
             require(probe >= previous, "Counter moved backwards. Check DataPipe settings.")
+            require(not reissues or probe >= reissue_start,
+                    "Counter has not reached the replacement slots. Check DataPipe settings.")
+            # Only count assigned slots. A probe or other requests may have used the gap.
             issued = current["lists"][:probe - previous]
             unused = current["lists"][probe - previous:]
+            if reissues:
+                issued.extend(reissues[:probe - reissue_start])
+                unused.extend(reissues[probe - reissue_start:])
             require(not completed.intersection(unused), "Results conflict with the counter position.")
             if issued:
                 last_condition = records[issued[-1]]["condition"]

@@ -58,5 +58,14 @@
     "ccm-additional-56-v1-c2-18",
     "ccm-additional-56-v1-c1-18",
     "ccm-additional-56-v1-c2-19"
+  ],
+  "reissue_start_number": 65,
+  "reissue_lists": [
+    "ccm-additional-56-v1-c2-11",
+    "ccm-additional-56-v1-c1-10",
+    "ccm-additional-56-v1-c2-23",
+    "ccm-additional-56-v1-c1-05",
+    "ccm-additional-56-v1-c2-04",
+    "ccm-additional-56-v1-c2-10"
   ]
 }
